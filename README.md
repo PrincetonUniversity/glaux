@@ -1,0 +1,178 @@
+# prof_test: HPC cluster performance gauges with Athena++ and AthenaK
+
+A small, repeatable benchmark suite for sizing up a new cluster, and for
+comparing compiler/MPI toolchains on it. It builds
+[Athena++](https://github.com/PrincetonUniversity/athena) and
+[AthenaK](https://github.com/IAS-Astrophysics/athenak) with each toolchain,
+runs fixed-work MHD problems on CPUs and GPUs, and reports
+**zone-cycles per second** (total, per core or per GPU, and scaling
+efficiency).
+
+## Layout
+
+```
+prof_test/
+├── bench.py                 # driver: list / build / submit / collect
+├── benchmarks.py            # what to build and run (edit this to change the suite)
+├── codes/
+│   ├── athena/              # submodule, tracks main
+│   └── athenak/             # submodule, tracks main (contains kokkos submodule)
+├── machines/
+│   ├── <cluster>.cluster                # Slurm account/partitions, cores & GPUs per node
+│   ├── <cluster>_<Compiler>_<MPI>.env   # one toolchain: module loads + build flags
+│   ├── TEMPLATE.cluster
+│   └── TEMPLATE.env                     # documents every variable
+├── inputs/
+│   ├── athena/              # Athena++ input files (no outputs, sizes set by bench.py)
+│   └── athenak/             # AthenaK input files
+├── scripts/
+│   ├── build_athena.sh      # configure + make one Athena++ variant
+│   └── build_athenak.sh     # cmake + build one AthenaK variant
+├── examples/                # the original hand-written job and env files
+├── results/<cluster>.csv    # collected numbers (committed)
+├── builds/                  # executables, one per toolchain x variant (git-ignored)
+└── runs/                    # job scripts, logs, profiles (git-ignored)
+```
+
+Inside `builds/` and `runs/`:
+
+```
+builds/<machine>/<code>-<variant>/{athena, build_info.txt, build-<jobid>.out}
+runs/<machine>/<benchmark>/<YYYYmmdd-HHMMSS>/{job.sh, bench.json, <step>.log, <step>.time, slurm-<jobid>.out}
+```
+
+`<machine>` is the env file's name without `.env`, e.g.
+`stellar-ai_Intel-OneAPI_IntelMPI`. The cluster name is the part before the
+first `_`.
+
+## Quick start on a new cluster
+
+```bash
+git clone --recursive <this repo> prof_test && cd prof_test
+
+# 1. Describe the cluster and at least one toolchain
+cp machines/TEMPLATE.cluster machines/della.cluster          # edit: account, cores, GPUs
+cp machines/TEMPLATE.env     machines/della_GCC-13_OpenMPI.env  # edit: modules, flags
+
+# 2. Check what will run (add -v for every srun command line)
+./bench.py list della_GCC-13_OpenMPI
+
+# 3. Submit everything; build jobs go first, and runs wait on them with afterok
+./bench.py submit della_GCC-13_OpenMPI
+./bench.py submit della_GCC-13_OpenMPI --bench 'athenak-gpu-*'   # or a subset
+
+# 4. When jobs finish
+./bench.py collect                 # prints tables, writes results/della.csv
+```
+
+To compare toolchains, add more `della_*.env` files and pass them all to
+`submit`. With no machine named, every `machines/*.env` is used.
+
+Useful options:
+
+| Option | Meaning |
+|---|---|
+| `--dry-run` | Write job scripts and print the `sbatch` commands without submitting |
+| `--device cpu\|gpu` | Only CPU or only GPU benchmarks |
+| `--profiler map\|perf-report\|ddt\|nsys\|vtune` | Wrap steps in a profiler |
+| `--profile-steps last\|all\|n064,...` | Which steps get profiled (default: the last, largest one) |
+| `build --local` | Build in the current shell, e.g. on an interactive node |
+| `--rebuild` | Rebuild even if `BUILD_OK` exists (e.g. after `git submodule update --remote`) |
+
+## The benchmarks
+
+All problems are 3D MHD (HLLD solver, second-order). Runs stop after a fixed
+number of cycles (`nlim`), so cost doesn't depend on the time step. The
+linear-wave runs size the domain so that every run has the same cubic cells.
+
+| Benchmark | Code | What it measures |
+|---|---|---|
+| `athena-mhd-node`, `athenak-mhd-node` | both, CPU | Weak scaling 1, 2, 4, … ranks up to a full node, 64³ cells/rank. The 1-rank number is single-core speed; the falloff shows memory-bandwidth saturation. |
+| `*-mhd-multinode` | both, CPU | Weak scaling 1, 2, 4, … full nodes (up to `max_nodes`). Shows the interconnect. |
+| `*-mhd-hybrid` | both, CPU | Full node, ranks × OpenMP threads = cores (1×64, 2×32, …), same work per core. |
+| `*-blast-amr` | both, CPU | Blast wave with 3 levels of AMR on a full node. Exercises refinement and load balancing. |
+| `athena-io-hdf5` | Athena++ | Same run with and without an HDF5 dump every 2 cycles. The wall-time difference is the I/O cost. Only runs if the toolchain sets `ATHENA_HDF5_FLAGS`. |
+| `athenak-gpu-size` | AthenaK, GPU | One GPU, 32³ to 256³ cells. Shows where the GPU saturates. |
+| `athenak-gpu-node` | AthenaK, GPU | Weak scaling 1 to all GPUs on a node, 256³/GPU. |
+| `athenak-gpu-multinode` | AthenaK, GPU | Weak scaling over full GPU nodes. |
+| `athenak-gpu-blast-amr` | AthenaK, GPU | Blast wave with AMR on all GPUs of a node. |
+
+Each benchmark is one Slurm job, and each sweep point is one `srun` step.
+Steps run in their own subdirectory, so restart and output files don't
+collide.
+
+Builds (`benchmarks.py: ATHENA_BUILDS / ATHENAK_BUILDS`):
+
+- Athena++ needs one executable per problem, so there are `linwave`,
+  `linwave-hdf5` and `blast`. Each is built in a private copy of the source
+  tree, because `configure.py` writes into the tree.
+- AthenaK has `cpu` (MPI + Kokkos Serial), `cpu-omp` (+ OpenMP), `cpu-blast`,
+  `gpu` and `gpu-blast`. The blast problem is not built into AthenaK, so it
+  needs `-DPROBLEM=fluids/blast`.
+
+Build jobs run on compute nodes, so that `-xHost`, `-march=native` and
+`Kokkos_ARCH_NATIVE` target the CPU you're benchmarking. A build is skipped
+when the toolchain leaves the flags it needs empty, e.g. no GPU benchmarks for
+a toolchain without `ATHENAK_GPU_CMAKE_FLAGS`.
+
+## Machine files
+
+**`machines/<cluster>.cluster`** (INI) holds the Slurm and hardware settings
+shared by every toolchain on that cluster: account, partitions, extra
+`#SBATCH` lines, `srun` binding flags, cores and GPUs per node, the largest
+multi-node run to submit, and optionally `[paths] run_root = /scratch/...` to
+keep runs off your home filesystem. See `TEMPLATE.cluster`.
+
+**`machines/<cluster>_<Compiler>_<MPI>.env`** (bash) is sourced at the start
+of every build and run job. It loads modules and sets:
+
+| Variable | Used for |
+|---|---|
+| `ATHENA_CONFIGURE_FLAGS` | Appended to `configure.py`, e.g. `--cxx=icpx --mpiccmd=mpiicpx`. Leave it empty to skip Athena++. |
+| `ATHENA_HDF5_FLAGS` | e.g. `-hdf5 --hdf5_path=$HDF5DIR`. Enables the I/O benchmark. |
+| `ATHENAK_CPU_CMAKE_FLAGS` | Compiler, MPI, CPU arch. Leave it empty to skip AthenaK on CPU. |
+| `ATHENAK_GPU_CMAKE_FLAGS` | e.g. `nvcc_wrapper` + `-DKokkos_ENABLE_CUDA=ON -DKokkos_ARCH_HOPPER90=ON`. Leave it empty to skip GPU runs. `@ATHENAK@` expands to the AthenaK source dir. |
+
+Any other runtime settings (`OMP_PROC_BIND`, `I_MPI_*`, `UCX_*`, …) can go
+in the same file.
+
+## Profiling
+
+`--profiler` inserts a tool into the `srun` line of the profiled steps:
+
+| Profiler | Wraps | Output |
+|---|---|---|
+| `map`, `perf-report`, `ddt` (Linaro Forge) | the whole `srun` | `<step>.map`, `<step>.html` |
+| `nsys` (NVIDIA) | each rank | `<step>.<rank>.nsys-rep` |
+| `vtune` (Intel) | each rank | `<step>.vtune*/` |
+
+The tool must be available after sourcing the env file, so add e.g.
+`module load linaro-forge` there. Profiled steps run slower, so collect
+timing numbers from unprofiled runs.
+
+## Reading the results
+
+`collect` prints one table per run and writes every step to
+`results/<cluster>.csv`:
+
+- `zcps`: total zone-cycles per second. For Athena++ this is the wall-clock
+  `omp_wsecond` figure, because `cpu_second` sums CPU time over threads.
+- `zcps_per_unit`: per core (CPU) or per GPU. This is the number to compare
+  across clusters.
+- `efficiency`: `zcps_per_unit` relative to the first step of the same run.
+  This is weak-scaling efficiency for the sweeps.
+- `wall_s`: wall time of the whole `srun`, including startup. Use it for the
+  I/O benchmark.
+- `commit`: code commit, from the build's `build_info.txt`.
+
+## Updating the codes
+
+The submodules track `main`:
+
+```bash
+git submodule update --remote --recursive    # pull latest main of both codes
+git commit -am "Bump Athena++/AthenaK"
+./bench.py submit ... --rebuild
+```
+
+The commit used for each run is recorded in the run directory and in the CSV.

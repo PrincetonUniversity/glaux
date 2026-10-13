@@ -1,0 +1,239 @@
+"""Benchmark definitions for bench.py.
+
+This is the file to edit to add, remove or resize benchmarks.
+
+A *build* is one executable per toolchain (machine .env file).  A *benchmark*
+is one Slurm job that runs a sequence of *steps* (srun calls) with the same
+executable and input file, e.g. a sweep over the number of MPI ranks.
+
+Every benchmark reports zone-cycles per second (the codes print it at the end
+of each run), so results are comparable across clusters and toolchains.
+"""
+
+# --------------------------------------------------------------------------
+# Builds
+# --------------------------------------------------------------------------
+# Athena++: arguments to configure.py.  The toolchain's ATHENA_CONFIGURE_FLAGS
+# (from the .env file) are appended; @HDF5@ expands to ATHENA_HDF5_FLAGS.
+ATHENA_BUILDS = {
+    "linwave": "--prob=linear_wave -b --flux=hlld -mpi -omp",
+    "linwave-hdf5": "--prob=linear_wave -b --flux=hlld -mpi -omp @HDF5@",
+    "blast": "--prob=blast -b --flux=hlld -mpi -omp",
+}
+
+# AthenaK: (device, extra CMake flags).  The toolchain's
+# ATHENAK_CPU_CMAKE_FLAGS or ATHENAK_GPU_CMAKE_FLAGS are prepended.
+ATHENAK_BUILDS = {
+    "cpu": ("cpu", ""),
+    "cpu-omp": ("cpu", "-DAthena_ENABLE_OPENMP=ON"),
+    "cpu-blast": ("cpu", "-DPROBLEM=fluids/blast"),
+    "gpu": ("gpu", ""),
+    "gpu-blast": ("gpu", "-DPROBLEM=fluids/blast"),
+}
+
+# Cells per rank (CPU) and per GPU for the weak-scaling linear-wave runs.
+CPU_CELLS_PER_RANK = 64      # 64^3 cells per MPI rank
+GPU_CELLS_PER_GPU = 256      # 256^3 cells per GPU
+GPU_BLOCK = 128              # MeshBlock size on GPUs
+
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+def powers_of_two_upto(n):
+    """1, 2, 4, ... up to n, always ending with n itself."""
+    out, p = [], 1
+    while p < n:
+        out.append(p)
+        p *= 2
+    out.append(n)
+    return out
+
+
+def factor3(n):
+    """Split n into (a, b, c) with a*b*c == n, as close to a cube as possible."""
+    best = None
+    for a in range(1, n + 1):
+        if n % a:
+            continue
+        for b in range(1, n // a + 1):
+            if (n // a) % b:
+                continue
+            c = n // a // b
+            dims = tuple(sorted((a, b, c), reverse=True))
+            score = dims[0] / dims[2]
+            if best is None or score < best[0]:
+                best = (score, dims)
+    return best[1]
+
+
+def weak_mesh(nblocks, block):
+    """Mesh overrides for `nblocks` cubic MeshBlocks of `block`^3 cells.
+
+    The domain size is proportional to the number of cells, so every run has
+    the same cubic cell size (and therefore the same time step).
+    """
+    bx, by, bz = factor3(nblocks)
+    dx = 1.0 / 64
+    ov = {}
+    for i, nb in zip((1, 2, 3), (bx, by, bz)):
+        ov["mesh/nx%d" % i] = nb * block
+        ov["mesh/x%dmin" % i] = 0.0
+        ov["mesh/x%dmax" % i] = nb * block * dx
+        ov["meshblock/nx%d" % i] = block
+    return ov
+
+
+def step(label, nodes, ranks_per_node, threads=1, gpus_per_rank=0,
+         overrides=None, cells_per_unit=None, input=None):
+    """One srun call.
+
+    `overrides` are input parameters ("block/name": value) set on the command
+    line; they must already exist in the input file.  `cells_per_unit` is
+    cells per core (CPU) or per GPU.  `input` replaces the benchmark's input
+    file for this step only.
+    """
+    return dict(label=label, nodes=nodes, ranks_per_node=ranks_per_node,
+                threads=threads, gpus_per_rank=gpus_per_rank,
+                overrides=overrides or {}, cells_per_unit=cells_per_unit,
+                input=input)
+
+
+def bench(name, code, build, device, input, steps, nlim, time, desc):
+    return dict(name=name, code=code, build=build, device=device, input=input,
+                steps=steps, nlim=nlim, time=time, desc=desc)
+
+
+# --------------------------------------------------------------------------
+# Benchmark suite
+# --------------------------------------------------------------------------
+def define(cluster):
+    """Return the list of benchmarks for a cluster.
+
+    `cluster` has attributes: cores_per_node, max_nodes, gpus_per_node,
+    gpu_cores_per_node, gpu_max_nodes.
+    """
+    cores = cluster.cores_per_node
+    out = []
+
+    for code, inp, build, omp_build, blast_build in (
+            ("athena", "inputs/athena/athinput.linwave3d_mhd",
+             "linwave", "linwave", "blast"),
+            ("athenak", "inputs/athenak/linwave3d_mhd.athinput",
+             "cpu", "cpu-omp", "cpu-blast")):
+        n = CPU_CELLS_PER_RANK
+
+        # 1. Intra-node weak scaling: 1, 2, 4, ... ranks on one node with a
+        #    fixed 64^3 cells per rank.  Shows single-core speed and how
+        #    throughput saturates as memory bandwidth runs out.
+        steps = [step("n%03d" % r, 1, r, overrides=weak_mesh(r, n),
+                      cells_per_unit=n**3)
+                 for r in powers_of_two_upto(cores)]
+        out.append(bench(
+            "%s-mhd-node" % code, code, build, "cpu", inp, steps, 50,
+            "00:30:00",
+            "MHD linear wave, weak scaling 1..%d ranks on one node, %d^3/rank"
+            % (cores, n)))
+
+        # 2. Multi-node weak scaling on full nodes: interconnect.
+        if cluster.max_nodes > 1:
+            steps = [step("N%02d" % nn, nn, cores,
+                          overrides=weak_mesh(nn * cores, n),
+                          cells_per_unit=n**3)
+                     for nn in powers_of_two_upto(cluster.max_nodes)]
+            out.append(bench(
+                "%s-mhd-multinode" % code, code, build, "cpu", inp, steps, 50,
+                "00:30:00",
+                "MHD linear wave, weak scaling 1..%d full nodes, %d^3/rank"
+                % (cluster.max_nodes, n)))
+
+        # 3. Hybrid MPI+OpenMP on a full node: same work per core, trade
+        #    ranks for threads.  32^3 MeshBlocks, 8 per core.
+        steps = []
+        for t in (1, 2, 4, 8, 16):
+            if t > cores or cores % t:
+                continue
+            r = cores // t
+            ov = weak_mesh(r * 8 * t, 32)
+            if code == "athena":
+                ov["mesh/num_threads"] = t
+            steps.append(step("t%02d" % t, 1, r, threads=t, overrides=ov,
+                              cells_per_unit=8 * 32**3))
+        out.append(bench(
+            "%s-mhd-hybrid" % code, code, omp_build, "cpu", inp, steps, 30,
+            "00:30:00",
+            "MHD linear wave, full node, MPI ranks x OpenMP threads"))
+
+        # 4. AMR blast wave on a full node: refinement + load balancing.
+        blast_inp = ("inputs/athena/athinput.blast3d_mhd_amr" if code == "athena"
+                     else "inputs/athenak/blast3d_mhd_amr.athinput")
+        out.append(bench(
+            "%s-blast-amr" % code, code, blast_build, "cpu", blast_inp,
+            [step("n%03d" % cores, 1, cores)], 100, "00:30:00",
+            "MHD blast wave with 3-level AMR, full node (strong scaling)"))
+
+    # 5. HDF5 I/O (Athena++): identical runs with and without output; the
+    #    wall-time difference is the I/O cost.  Athena++ can only override
+    #    parameters that already exist, so the I/O step uses its own input.
+    ov = weak_mesh(cores, CPU_CELLS_PER_RANK)
+    out.append(bench(
+        "athena-io-hdf5", "athena", "linwave-hdf5", "cpu",
+        "inputs/athena/athinput.linwave3d_mhd",
+        [step("no-output", 1, cores, overrides=ov,
+              cells_per_unit=CPU_CELLS_PER_RANK**3),
+         step("hdf5-every-2", 1, cores, overrides=ov,
+              cells_per_unit=CPU_CELLS_PER_RANK**3,
+              input="inputs/athena/athinput.linwave3d_mhd_hdf5")],
+        20, "00:30:00",
+        "MHD linear wave, full node, HDF5 dump every 2 cycles vs none"))
+
+    # ---------------------------- GPU (AthenaK) ----------------------------
+    gpus = cluster.gpus_per_node
+    if gpus > 0:
+        inp = "inputs/athenak/linwave3d_mhd.athinput"
+
+        # 6. Single-GPU problem-size sweep: where does the GPU saturate?
+        steps = []
+        for n in (32, 64, 128, 256):
+            blk = min(n, GPU_BLOCK)
+            steps.append(step("%03d^3" % n, 1, 1, gpus_per_rank=1,
+                              overrides=weak_mesh((n // blk)**3, blk),
+                              cells_per_unit=n**3))
+        out.append(bench(
+            "athenak-gpu-size", "athenak", "gpu", "gpu", inp, steps, 200,
+            "00:30:00", "MHD linear wave on 1 GPU, 32^3..256^3 cells"))
+
+        # 7. Weak scaling across the GPUs of one node.
+        nb = (GPU_CELLS_PER_GPU // GPU_BLOCK)**3
+        steps = [step("g%02d" % g, 1, g, gpus_per_rank=1,
+                      overrides=weak_mesh(g * nb, GPU_BLOCK),
+                      cells_per_unit=GPU_CELLS_PER_GPU**3)
+                 for g in powers_of_two_upto(gpus)]
+        out.append(bench(
+            "athenak-gpu-node", "athenak", "gpu", "gpu", inp, steps, 200,
+            "00:30:00", "MHD linear wave, weak scaling 1..%d GPUs, %d^3/GPU"
+            % (gpus, GPU_CELLS_PER_GPU)))
+
+        # 8. Multi-node GPU weak scaling.
+        if cluster.gpu_max_nodes > 1:
+            steps = [step("N%02d" % nn, nn, gpus, gpus_per_rank=1,
+                          overrides=weak_mesh(nn * gpus * nb, GPU_BLOCK),
+                          cells_per_unit=GPU_CELLS_PER_GPU**3)
+                     for nn in powers_of_two_upto(cluster.gpu_max_nodes)]
+            out.append(bench(
+                "athenak-gpu-multinode", "athenak", "gpu", "gpu", inp, steps,
+                200, "00:30:00",
+                "MHD linear wave, weak scaling 1..%d full GPU nodes"
+                % cluster.gpu_max_nodes))
+
+        # 9. AMR blast wave on all GPUs of one node.
+        ov = {"mesh/nx1": 256, "mesh/nx2": 256, "mesh/nx3": 256,
+              "meshblock/nx1": 32, "meshblock/nx2": 32, "meshblock/nx3": 32}
+        out.append(bench(
+            "athenak-gpu-blast-amr", "athenak", "gpu-blast", "gpu",
+            "inputs/athenak/blast3d_mhd_amr.athinput",
+            [step("g%02d" % gpus, 1, gpus, gpus_per_rank=1, overrides=ov)],
+            100, "00:30:00",
+            "MHD blast wave with 3-level AMR on %d GPUs" % gpus))
+
+    return out

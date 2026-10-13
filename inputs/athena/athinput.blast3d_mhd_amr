@@ -1,0 +1,60 @@
+<comment>
+problem   = 3D MHD blast wave with AMR -- AMR / load-balancing benchmark
+configure = --prob=blast -b --flux=hlld -mpi -omp
+# Fixed-size problem (strong scaling).  Exercises refinement, prolongation /
+# restriction, and MeshBlock redistribution in addition to the solver.
+
+<job>
+problem_id = Blast
+
+<time>
+cfl_number  = 0.3
+nlim        = 100       # overridden per benchmark
+tlim        = 1.0e10
+integrator  = vl2
+xorder      = 2
+ncycle_out  = 10
+
+<mesh>
+nx1        = 128
+x1min      = -1.0
+x1max      =  1.0
+ix1_bc     = periodic
+ox1_bc     = periodic
+
+nx2        = 128
+x2min      = -1.0
+x2max      =  1.0
+ix2_bc     = periodic
+ox2_bc     = periodic
+
+nx3        = 128
+x3min      = -1.0
+x3max      =  1.0
+ix3_bc     = periodic
+ox3_bc     = periodic
+
+num_threads    = 1
+refinement     = adaptive
+numlevel       = 3
+derefine_count = 5
+
+<meshblock>
+nx1        = 16
+nx2        = 16
+nx3        = 16
+
+<hydro>
+gamma           = 1.666666666667
+iso_sound_speed = 0.4082482905
+
+<problem>
+pamb       = 0.1
+prat       = 100.
+radius     = 0.1
+damb       = 1.0
+drat       = 1.0
+ramp       = 0.0
+b0         = 1.0
+angle      = 30
+thr        = 0.3        # refine where |grad P|/P exceeds this

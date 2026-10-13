@@ -1,0 +1,6 @@
+# Build trees and run directories (large, machine-specific)
+/builds/
+/runs/
+__pycache__/
+*.pyc
+.DS_Store

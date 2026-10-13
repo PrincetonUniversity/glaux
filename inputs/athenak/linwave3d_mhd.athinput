@@ -1,0 +1,61 @@
+# AthenaK 3D MHD linear wave -- throughput benchmark
+# Mesh size, MeshBlock size, domain extents and nlim are overridden on the
+# command line by bench.py.  No outputs: we time the solver.
+
+<job>
+basename  = LinWave
+
+<mesh>
+nghost    = 2
+nx1       = 64
+x1min     = 0.0
+x1max     = 1.0
+ix1_bc    = periodic
+ox1_bc    = periodic
+
+nx2       = 64
+x2min     = 0.0
+x2max     = 1.0
+ix2_bc    = periodic
+ox2_bc    = periodic
+
+nx3       = 64
+x3min     = 0.0
+x3max     = 1.0
+ix3_bc    = periodic
+ox3_bc    = periodic
+
+<meshblock>
+nx1       = 64
+nx2       = 64
+nx3       = 64
+
+<time>
+evolution  = dynamic
+integrator = rk2
+cfl_number = 0.3
+nlim       = 50          # overridden per benchmark
+tlim       = 1.0e10      # never reached; runs stop on nlim
+ndiag      = 10
+
+<mhd>
+eos         = ideal
+reconstruct = plm
+rsolver     = hlld
+gamma       = 1.66666666667
+
+<problem>
+pgen_name = linear_wave
+wave_flag = 0
+amp       = 1.0e-6
+dens      = 1.0
+pgas      = 0.6
+vx0       = 0.0
+vy0       = 0.0
+vz0       = 0.0
+bx0       = 1.0
+by0       = 1.4142136
+bz0       = 0.5
+along_x1  = false
+along_x2  = false
+along_x3  = false

@@ -1,0 +1,58 @@
+<comment>
+problem   = 3D MHD linear wave with HDF5 output -- I/O benchmark
+configure = --prob=linear_wave -b --flux=hlld -mpi -omp -hdf5
+# Mesh size, MeshBlock size, domain extents, nlim and num_threads are
+# overridden on the command line by bench.py so that every run has cubic
+# cells and a fixed amount of work per rank.
+
+<job>
+problem_id = LinWave
+
+<output1>
+file_type  = hdf5
+variable   = prim
+dcycle     = 2        # dump every 2 cycles
+
+<time>
+cfl_number  = 0.3
+nlim        = 50        # overridden per benchmark
+tlim        = 1.0e10    # never reached; runs stop on nlim
+integrator  = vl2
+xorder      = 2
+ncycle_out  = 10
+
+<mesh>
+nx1        = 64
+x1min      = 0.0
+x1max      = 1.0
+ix1_bc     = periodic
+ox1_bc     = periodic
+
+nx2        = 64
+x2min      = 0.0
+x2max      = 1.0
+ix2_bc     = periodic
+ox2_bc     = periodic
+
+nx3        = 64
+x3min      = 0.0
+x3max      = 1.0
+ix3_bc     = periodic
+ox3_bc     = periodic
+
+num_threads = 1
+refinement  = none
+
+<meshblock>
+nx1        = 64
+nx2        = 64
+nx3        = 64
+
+<hydro>
+gamma = 1.666666666666667
+
+<problem>
+compute_error = false
+wave_flag = 0
+amp       = 1.0e-6
+vflow     = 0.0

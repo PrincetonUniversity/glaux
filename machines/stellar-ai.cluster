@@ -1,0 +1,38 @@
+# Cluster description for bench.py (INI format, read by Python).
+# One file per cluster: machines/<cluster>.cluster
+# Every machines/<cluster>_*.env file shares these settings.
+#
+# TODO: verify every value marked "verify" against the cluster documentation.
+
+[slurm]
+account       = cses
+mail_user     = msbc@astro.princeton.edu
+# Leave a partition empty to use the cluster default.
+cpu_partition =
+gpu_partition =
+# Extra #SBATCH lines, separated by ';' (e.g. --constraint=intel;--exclusive)
+cpu_extra     = --exclusive
+gpu_extra     = --exclusive
+# Extra srun flags for every run step.
+srun_cpu_flags = --cpu-bind=cores
+srun_gpu_flags = --gpus-per-task=1
+# Resources for the build jobs (they run on compute nodes so that
+# -xHost / -march=native / Kokkos_ARCH_NATIVE see the right CPU).
+build_cpus    = 16
+build_time    = 00:45:00
+
+[cpu]
+cores_per_node = 64        # verify: physical cores per node (example job used 64)
+max_nodes      = 4         # largest multi-node CPU run to submit
+
+[gpu]
+# Set gpus_per_node = 0 for a cluster without GPUs.
+gpus_per_node  = 4         # verify
+cores_per_node = 64        # verify: cores on a GPU node
+max_nodes      = 2         # largest multi-node GPU run to submit
+
+[paths]
+# Where builds and run directories go (default: inside this repo).  Point
+# run_root at a scratch filesystem; $USER and ~ are expanded.
+# build_root = /scratch/gpfs/$USER/prof_test/builds
+# run_root   = /scratch/gpfs/$USER/prof_test/runs

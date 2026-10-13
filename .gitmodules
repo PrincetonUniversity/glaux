@@ -1,0 +1,8 @@
+[submodule "codes/athena"]
+	path = codes/athena
+	url = https://github.com/PrincetonUniversity/athena
+	branch = main
+[submodule "codes/athenak"]
+	path = codes/athenak
+	url = https://github.com/IAS-Astrophysics/athenak
+	branch = main
