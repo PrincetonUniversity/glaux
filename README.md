@@ -57,11 +57,16 @@ cp machines/TEMPLATE.env     machines/della_GCC-13_OpenMPI.env  # edit: modules,
 # 2. Check what will run (add -v for every srun command line)
 ./bench.py list della_GCC-13_OpenMPI
 
-# 3. Build (on this login node) any missing executables, then submit the runs
+# 3. Quick check: build, then run the smallest step of every benchmark for
+#    exactly 1 cycle (one short job per device), and report PASS/FAIL
+./bench.py submit della_GCC-13_OpenMPI --verify
+./bench.py collect --verify
+
+# 4. Build (on this login node) any missing executables, then submit the runs
 ./bench.py submit della_GCC-13_OpenMPI
 ./bench.py submit della_GCC-13_OpenMPI --bench 'athenak-gpu-*'   # or a subset
 
-# 4. When jobs finish
+# 5. When jobs finish
 ./bench.py collect                 # prints tables, writes results/della.csv
 ```
 
@@ -72,6 +77,7 @@ Useful options:
 
 | Option | Meaning |
 |---|---|
+| `--verify` | Quick check instead of benchmarks (see below) |
 | `--dry-run` | Write job scripts and print the `sbatch` commands without submitting |
 | `--device cpu\|gpu` | Only CPU or only GPU benchmarks |
 | `--profiler map\|perf-report\|ddt\|nsys\|vtune` | Wrap steps in a profiler |
@@ -130,6 +136,26 @@ explicit (`-DKokkos_ARCH_HOPPER90=ON`, etc.), so login-node GPU builds are fine.
 
 A build is skipped when the toolchain leaves the flags it needs empty, e.g. no
 GPU benchmarks for a toolchain without `ATHENAK_GPU_CMAKE_FLAGS`.
+
+## Verification mode
+
+`./bench.py submit <machine> --verify` checks that everything builds, launches
+and takes a time step, without spending hours on benchmarks:
+
+- Each benchmark contributes its smallest step, one per distinct input file.
+  Smallest means fewest nodes, then cores, then GPUs; ties go to the step with
+  more threads, so the hybrid builds exercise OpenMP. This includes both the
+  AMR and the uniform step of the blast benchmarks.
+- Every step runs exactly 1 cycle (`time/nlim=1`).
+- All the steps go into one job per device (`verify-cpu`, `verify-gpu`), so
+  there are only one or two jobs in the queue. They use `verify_time` and
+  `verify_extra` from the cluster file; set a test/debug QOS there for faster
+  turnaround.
+
+`--bench` and `--device` narrow it down as usual. `./bench.py collect --verify`
+reports the latest verification run of each machine as PASS (exit code 0 and
+exactly 1 cycle), FAIL (with the log to look at) or NOT RUN, and exits non-zero
+unless everything passed. Plain `collect` ignores verification runs.
 
 ## Machine files
 

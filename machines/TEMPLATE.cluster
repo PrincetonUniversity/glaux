@@ -26,6 +26,10 @@ srun_gpu_flags = --gpus-per-task=1
 build_mode    = login
 build_cpus    = 8          # parallel make jobs (keep modest on login nodes)
 build_time    = 00:45:00   # time limit for build jobs (build_mode = job)
+# Verification jobs (submit --verify): time limit and extra #SBATCH lines,
+# e.g. a test/debug QOS for fast turnaround (separate with ';').
+verify_time   = 00:30:00
+verify_extra  =
 
 [cpu]
 cores_per_node = 64        # physical cores per node
