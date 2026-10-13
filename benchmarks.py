@@ -123,17 +123,17 @@ def cpu_weak_mesh(code, ranks):
 
 
 def step(label, nodes, ranks_per_node, threads=1, gpus_per_rank=0,
-         overrides=None, cells_per_unit=None, input=None):
+         overrides=None, cells_per_rank=None, input=None):
     """One srun call.
 
     `overrides` are input parameters ("block/name": value) set on the command
-    line; they must already exist in the input file.  `cells_per_unit` is
-    cells per core (CPU) or per GPU.  `input` replaces the benchmark's input
+    line; they must already exist in the input file.  `cells_per_rank` is
+    cells per MPI rank (one rank per GPU on GPUs).  `input` replaces the benchmark's input
     file for this step only.
     """
     return dict(label=label, nodes=nodes, ranks_per_node=ranks_per_node,
                 threads=threads, gpus_per_rank=gpus_per_rank,
-                overrides=overrides or {}, cells_per_unit=cells_per_unit,
+                overrides=overrides or {}, cells_per_rank=cells_per_rank,
                 input=input)
 
 
@@ -166,7 +166,7 @@ def define(cluster):
         #    fixed 64^3 cells per rank.  Shows single-core speed and how
         #    throughput saturates as memory bandwidth runs out.
         steps = [step("n%03d" % r, 1, r, overrides=cpu_weak_mesh(code, r),
-                      cells_per_unit=n**3)
+                      cells_per_rank=n**3)
                  for r in powers_of_two_upto(cores)]
         out.append(bench(
             "%s-mhd-node" % code, code, build, "cpu", inp, steps, 50,
@@ -178,7 +178,7 @@ def define(cluster):
         if cluster.max_nodes > 1:
             steps = [step("N%02d" % nn, nn, cores,
                           overrides=cpu_weak_mesh(code, nn * cores),
-                          cells_per_unit=n**3)
+                          cells_per_rank=n**3)
                      for nn in powers_of_two_upto(cluster.max_nodes)]
             out.append(bench(
                 "%s-mhd-multinode" % code, code, build, "cpu", inp, steps, 50,
@@ -196,7 +196,7 @@ def define(cluster):
                 r = cores // t
                 steps.append(step("t%02d" % t, 1, r, threads=t,
                                   overrides=weak_mesh(r * 8 * t, 32),
-                                  cells_per_unit=8 * 32**3))
+                                  cells_per_rank=8 * t * 32**3))
             out.append(bench(
                 "%s-mhd-hybrid" % code, code, omp_build, "cpu", inp, steps,
                 30, "00:30:00",
@@ -267,9 +267,9 @@ def define(cluster):
         "athena-io-hdf5", "athena", "linwave-hdf5", "cpu",
         "inputs/athena/athinput.linwave3d_mhd",
         [step("no-output", 1, cores, overrides=ov,
-              cells_per_unit=CPU_CELLS_PER_RANK**3),
+              cells_per_rank=CPU_CELLS_PER_RANK**3),
          step("hdf5-every-2", 1, cores, overrides=ov,
-              cells_per_unit=CPU_CELLS_PER_RANK**3,
+              cells_per_rank=CPU_CELLS_PER_RANK**3,
               input="inputs/athena/athinput.linwave3d_mhd_hdf5")],
         20, "00:30:00",
         "MHD linear wave, full node, HDF5 dump every 2 cycles vs none"))
@@ -285,7 +285,7 @@ def define(cluster):
             blk = min(n, GPU_BLOCK)
             steps.append(step("%03d^3" % n, 1, 1, gpus_per_rank=1,
                               overrides=weak_mesh((n // blk)**3, blk),
-                              cells_per_unit=n**3))
+                              cells_per_rank=n**3))
         out.append(bench(
             "athenak-gpu-size", "athenak", "gpu", "gpu", inp, steps, 200,
             "00:30:00", "MHD linear wave on 1 GPU, 32^3..256^3 cells"))
@@ -294,7 +294,7 @@ def define(cluster):
         nb = (GPU_CELLS_PER_GPU // GPU_BLOCK)**3
         steps = [step("g%02d" % g, 1, g, gpus_per_rank=1,
                       overrides=weak_mesh(g * nb, GPU_BLOCK),
-                      cells_per_unit=GPU_CELLS_PER_GPU**3)
+                      cells_per_rank=GPU_CELLS_PER_GPU**3)
                  for g in powers_of_two_upto(gpus)]
         out.append(bench(
             "athenak-gpu-node", "athenak", "gpu", "gpu", inp, steps, 200,
@@ -305,7 +305,7 @@ def define(cluster):
         if cluster.gpu_max_nodes > 1:
             steps = [step("N%02d" % nn, nn, gpus, gpus_per_rank=1,
                           overrides=weak_mesh(nn * gpus * nb, GPU_BLOCK),
-                          cells_per_unit=GPU_CELLS_PER_GPU**3)
+                          cells_per_rank=GPU_CELLS_PER_GPU**3)
                      for nn in powers_of_two_upto(cluster.gpu_max_nodes)]
             out.append(bench(
                 "athenak-gpu-multinode", "athenak", "gpu", "gpu", inp, steps,

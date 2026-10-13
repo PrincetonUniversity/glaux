@@ -467,8 +467,8 @@ PATTERNS = {
 }
 
 FIELDS = ["cluster", "machine", "bench", "code", "build", "device", "run",
-          "jobid", "step", "nodes", "ranks", "threads", "gpus", "units",
-          "cells_per_unit", "cycles", "zcps", "zcps_per_unit", "efficiency",
+          "jobid", "step", "nodes", "ranks", "threads", "gpus",
+          "cells_per_rank", "cycles", "zcps", "zcps_per_rank", "efficiency",
           "solver_s", "s_per_cycle", "wall_s", "rss_gb", "node_rss_gb", "rc",
           "profiler", "commit"]
 
@@ -572,7 +572,12 @@ def collect_rows(run_root, cluster=None, machine=None):
             r = parse_step(run_dir, s)
             ranks = s["nodes"] * s["ranks_per_node"]
             gpus = ranks * s["gpus_per_rank"]
-            units = gpus if s["device"] == "gpu" else ranks * s["threads"]
+            # Rates are per MPI rank; GPU runs have one rank per GPU.
+            cells = s.get("cells_per_rank")
+            if cells is None and s.get("cells_per_unit"):
+                # Older runs: cells per core (CPU) or per GPU.
+                cells = s["cells_per_unit"] * (
+                    s["threads"] if s["device"] == "cpu" else s["gpus_per_rank"])
             # Athena++ built with OpenMP (older runs) reports a wall-clock rate
             # too; prefer it because cpu_second sums CPU time over threads.
             # Pure-MPI Athena++ only has cpu_second: clock() CPU time of rank
@@ -582,13 +587,17 @@ def collect_rows(run_root, cluster=None, machine=None):
             # CPU time; AthenaK reports wall time.
             solver = r.get("omp_time", r.get("cpu_time"))
             spc = solver / r["cycle"] if solver and r.get("cycle") else None
-            per = zcps / units if zcps else None
+            per = zcps / ranks if zcps else None
             # Largest rank's peak RSS; times ranks per node, an upper bound
             # on the memory a node needs.
             rss = mem.get(r.get("slurm_step"))
             rss = rss / 1024**3 if rss is not None else None
-            if per and s["bench"] not in base:
-                base[s["bench"]] = per
+            # Efficiency: rate per rank per thread, relative to the run's
+            # first step.  With one thread per rank (every run but AthenaK's
+            # hybrid sweep) that is the per-rank ratio.
+            eff = per / s["threads"] if per else None
+            if eff and s["bench"] not in base:
+                base[s["bench"]] = eff
             b0 = base.get(s["bench"])
             row = dict(cluster=meta["cluster"], machine=meta["machine"],
                        mode=meta.get("mode", "bench"), job=meta["bench"],
@@ -598,12 +607,11 @@ def collect_rows(run_root, cluster=None, machine=None):
                        step=s.get("step", s["label"]), label=s["label"],
                        done="rc" in r,
                        nodes=s["nodes"], ranks=ranks, threads=s["threads"],
-                       gpus=gpus, units=units,
-                       cells_per_unit=s.get("cells_per_unit") or "",
+                       gpus=gpus, cells_per_rank=cells or "",
                        cycles=int(r["cycle"]) if "cycle" in r else "",
                        zcps="%.4g" % zcps if zcps else "",
-                       zcps_per_unit="%.4g" % per if per else "",
-                       efficiency="%.3f" % (per / b0) if per and b0 else "",
+                       zcps_per_rank="%.4g" % per if per else "",
+                       efficiency="%.3f" % (eff / b0) if eff and b0 else "",
                        solver_s="%.2f" % solver if solver else "",
                        s_per_cycle="%.4g" % spc if spc else "",
                        wall_s="%.2f" % r["wall"] if "wall" in r else "",
@@ -647,14 +655,14 @@ def write_csv(path, rows, merge=False):
 
 def print_table(rows):
     cols = ["step", "nodes", "ranks", "threads", "gpus", "cycles", "zcps",
-            "zcps_per_unit", "efficiency", "s_per_cycle", "wall_s",
+            "zcps_per_rank", "efficiency", "s_per_cycle", "wall_s",
             "node_rss_gb", "rc"]
     key = None
     for r in rows:
         k = (r["machine"], r["job"], r["run"])
         if k != key:
             key = k
-            unit = "GPU" if r["device"] == "gpu" else "core"
+            unit = "rank = per-GPU" if r["device"] == "gpu" else "rank"
             print("\n%s  %s  run %s  job %s  (%s, per-%s rates)" % (
                 r["machine"], r["bench"], r["run"], r["jobid"] or "-",
                 r["commit"] or "?", unit))

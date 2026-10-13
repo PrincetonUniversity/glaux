@@ -5,8 +5,8 @@ comparing compiler/MPI toolchains on it. It builds
 [Athena++](https://github.com/PrincetonUniversity/athena) and
 [AthenaK](https://github.com/IAS-Astrophysics/athenak) with each toolchain,
 runs fixed-work MHD problems on CPUs and GPUs, and reports
-**zone-cycles per second** (total, per core or per GPU, and scaling
-efficiency).
+**zone-cycles per second** (total, per MPI rank, and scaling efficiency).
+GPU runs use one rank per GPU, so their per-rank rate is the per-GPU rate.
 
 ## Layout
 
@@ -97,8 +97,8 @@ linear-wave runs size the domain so that every run has the same cubic cells.
 |---|---|---|
 | `athena-mhd-node`, `athenak-mhd-node` | both, CPU | Weak scaling 1, 2, 4, … ranks up to a full node, 64³ cells/rank (Athena++ in 32³ MeshBlocks, AthenaK in one 64³ block). The 1-rank number is single-core speed; the falloff shows memory-bandwidth saturation. |
 | `*-mhd-multinode` | both, CPU | Weak scaling 1, 2, 4, … full nodes (up to `max_nodes`). Shows the interconnect. |
-| `athenak-mhd-hybrid` | AthenaK, CPU | Full node, ranks × OpenMP threads = cores (1×64, 2×32, …), same work per core. |
-| `athena-blast-amr` | Athena++, CPU | Blast wave: 256³ root in 32³ MeshBlocks with 3 levels of AMR on a full node (exercises refinement and load balancing), then the same problem on a uniform 1024³ mesh, the finest AMR resolution, on `max_nodes` nodes. The uniform step needs roughly 650–950 GB in total; its `node_rss_gb` gives the smallest node count that fits. Compare `s_per_cycle` × `units` (core-seconds per cycle). |
+| `athenak-mhd-hybrid` | AthenaK, CPU | Full node, ranks × OpenMP threads = cores (1×64, 2×32, …), same work per core. `zcps_per_rank` grows with threads; compare `zcps` or `efficiency`. |
+| `athena-blast-amr` | Athena++, CPU | Blast wave: 256³ root in 32³ MeshBlocks with 3 levels of AMR on a full node (exercises refinement and load balancing), then the same problem on a uniform 1024³ mesh, the finest AMR resolution, on `max_nodes` nodes. The uniform step needs roughly 650–950 GB in total; its `node_rss_gb` gives the smallest node count that fits. Compare `s_per_cycle` × `ranks` (rank-seconds per cycle). |
 | `athenak-blast` | AthenaK, CPU | The same blast wave on a uniform 512³ mesh only (about 70–100 GB). AthenaK can only refine on density, which is uniform in this problem (`drat = 1`). Both codes use the same setup: unit cube, radius 0.1, sharp edge, B along x. |
 | `*-ot2d` | both, CPU | 2D Orszag-Tang vortex, 4096² in 64² MeshBlocks, strong scaling on 1, 2, 4 full nodes (up to `max_nodes`). |
 | `*-ot2d-mb32` | both, CPU | 2D Orszag-Tang sized to the node, in 32² MeshBlocks with square cells on the unit square. On the largest node count each rank gets the fewest blocks *k* that make the block grid square; on 4 nodes that is 512² with *k* = 1 for 64 cores/node, 1024² with *k* = 2 for 128, 1536² with *k* = 6 for 96. Strong scaling on 1, 2, 4 nodes (up to `max_nodes`); small and communication-heavy. |
@@ -210,10 +210,14 @@ The columns:
   `zone-cycles/cpu_second`, timed with `clock()` on rank 0: CPU time, which
   matches wall time while ranks busy-poll in MPI but leaves out time spent
   blocked. AthenaK's figure is wall time.
-- `zcps_per_unit`: per core (CPU) or per GPU. This is the number to compare
-  across clusters.
-- `efficiency`: `zcps_per_unit` relative to the first step of the same run.
-  This is weak-scaling efficiency for the sweeps.
+- `zcps_per_rank`: per MPI rank. GPU runs have one rank per GPU, so for them
+  this is per GPU. This is the number to compare across clusters.
+- `cells_per_rank`: cells per rank (per GPU on GPUs), where the benchmark
+  sets it.
+- `efficiency`: `zcps_per_rank` relative to the first step of the same run,
+  divided by threads per rank so that AthenaK's hybrid sweep compares like
+  with like (every other run has one thread per rank). This is weak-scaling
+  efficiency for the sweeps and strong-scaling efficiency for the OT runs.
 - `s_per_cycle`: solver time per cycle (CPU time for Athena++, as above). Use it to compare an AMR run
   with its uniform equivalent: both have the same finest cell size, so they
   take the same time step.

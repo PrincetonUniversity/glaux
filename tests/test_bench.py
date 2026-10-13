@@ -77,6 +77,13 @@ class TestBenchmarks(unittest.TestCase):
                               step=s["label"]):
                 self.assertLessEqual(s["nodes"], limit)
 
+    def test_gpu_runs_have_one_rank_per_gpu(self):
+        # Per-rank rates are per-GPU rates only if this holds.
+        for cl, b, s in self.steps():
+            if b["device"] == "gpu":
+                with self.subTest(bench=b["name"], step=s["label"]):
+                    self.assertEqual(s["gpus_per_rank"], 1)
+
     def test_steps_fit_on_a_node(self):
         for cl, b, s in self.steps():
             with self.subTest(cores=cl.cores_per_node, bench=b["name"],
@@ -188,26 +195,58 @@ class TestMemory(unittest.TestCase):
                          {0: 1.5 * 1024**3, 1: 3.25 * 1024**3})
 
     def test_collect_reports_rss_per_step(self):
-        steps = [dict(label=label, nodes=nodes, ranks_per_node=64, threads=1,
-                      gpus_per_rank=0, cells_per_unit=None)
-                 for label, nodes in (("amr", 1), ("uniform", 2))]
-        meta = dict(machine="m_t", cluster="m", mode="bench", bench="b",
-                    code="athena", build="blast", device="cpu",
-                    created="20260101-000000", steps=steps)
-        with tempfile.TemporaryDirectory() as root:
-            run = os.path.join(root, "m_t", "b", meta["created"])
-            os.makedirs(run)
-            with open(os.path.join(run, "bench.json"), "w") as f:
-                json.dump(meta, f)
-            with open(os.path.join(run, "sacct.txt"), "w") as f:
-                f.write(SACCT)
-            open(os.path.join(run, "slurm-12345.out"), "w").close()
-            for i, s in enumerate(steps):
-                with open(os.path.join(run, s["label"] + ".time"), "w") as f:
-                    f.write("rc=0 start=0 end=1 slurm_step=%d\n" % i)
-            rows = bench.collect_rows(root)
+        steps = [fake_step("amr", 1, 64), fake_step("uniform", 2, 64)]
+        rows = collect_fake_run(steps)
         self.assertEqual([(r["rss_gb"], r["node_rss_gb"]) for r in rows],
                          [("1.50", "96.0"), ("3.25", "208.0")])
+
+
+def fake_step(label, nodes, ranks_per_node, threads=1):
+    return dict(label=label, nodes=nodes, ranks_per_node=ranks_per_node,
+                threads=threads, gpus_per_rank=0, cells_per_rank=None)
+
+
+def collect_fake_run(steps, zcps=None):
+    """collect_rows() on a finished CPU run with these steps; `zcps` maps a
+    step label to the zone-cycles/s its log reports."""
+    meta = dict(machine="m_t", cluster="m", mode="bench", bench="b",
+                code="athenak", build="cpu", device="cpu",
+                created="20260101-000000", steps=steps)
+    with tempfile.TemporaryDirectory() as root:
+        run = os.path.join(root, "m_t", "b", meta["created"])
+        os.makedirs(run)
+        with open(os.path.join(run, "bench.json"), "w") as f:
+            json.dump(meta, f)
+        with open(os.path.join(run, "sacct.txt"), "w") as f:
+            f.write(SACCT)
+        open(os.path.join(run, "slurm-12345.out"), "w").close()
+        for i, s in enumerate(steps):
+            with open(os.path.join(run, s["label"] + ".time"), "w") as f:
+                f.write("rc=0 start=0 end=1 slurm_step=%d\n" % i)
+            if zcps:
+                with open(os.path.join(run, s["label"] + ".log"), "w") as f:
+                    f.write("time=1.0 cycle=10\n"
+                            "zone-cycles/cpu_second = %g\n" % zcps[s["label"]])
+        return bench.collect_rows(root)
+
+
+class TestRates(unittest.TestCase):
+
+    def test_rates_are_per_rank(self):
+        rows = collect_fake_run([fake_step("n001", 1, 1),
+                                 fake_step("n002", 1, 2)],
+                                zcps={"n001": 1e7, "n002": 1.8e7})
+        self.assertEqual([(r["zcps_per_rank"], r["efficiency"]) for r in rows],
+                         [("1e+07", "1.000"), ("9e+06", "0.900")])
+
+    def test_hybrid_efficiency_allows_for_threads(self):
+        # Same total rate with 64x1 and 32x2: twice the rate per rank, but
+        # the same efficiency.
+        rows = collect_fake_run([fake_step("t01", 1, 64),
+                                 fake_step("t02", 1, 32, threads=2)],
+                                zcps={"t01": 6.4e8, "t02": 6.4e8})
+        self.assertEqual([(r["zcps_per_rank"], r["efficiency"]) for r in rows],
+                         [("1e+07", "1.000"), ("2e+07", "1.000")])
 
 
 def row(machine, run, step, zcps):
