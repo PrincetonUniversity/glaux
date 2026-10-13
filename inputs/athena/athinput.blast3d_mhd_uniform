@@ -1,9 +1,10 @@
 <comment>
 problem   = 3D MHD blast wave, uniform mesh -- static-mesh equivalent of
-            athinput.blast3d_mhd_amr at its finest resolution (128^3 x 4)
+            athinput.blast3d_mhd_amr at its finest resolution (256^3 x 4)
 configure = --prob=blast -b --flux=hlld -mpi
 # Same physics and finest cell size as the AMR run, so the two take the same
-# time step; comparing time per cycle shows what AMR saves (or costs).
+# time step; comparing core-seconds per cycle shows what AMR saves (or
+# costs).  Needs roughly 650-950 GB, so it runs on several nodes.
 
 <job>
 problem_id = Blast
@@ -17,19 +18,19 @@ xorder      = 2
 ncycle_out  = 10
 
 <mesh>
-nx1        = 512
+nx1        = 1024
 x1min      = -0.5
 x1max      =  0.5
 ix1_bc     = periodic
 ox1_bc     = periodic
 
-nx2        = 512
+nx2        = 1024
 x2min      = -0.5
 x2max      =  0.5
 ix2_bc     = periodic
 ox2_bc     = periodic
 
-nx3        = 512
+nx3        = 1024
 x3min      = -0.5
 x3max      =  0.5
 ix3_bc     = periodic
@@ -39,9 +40,9 @@ num_threads    = 1
 refinement     = none
 
 <meshblock>
-nx1        = 64
-nx2        = 64
-nx3        = 64
+nx1        = 32
+nx2        = 32
+nx3        = 32
 
 <hydro>
 gamma           = 1.666666666667

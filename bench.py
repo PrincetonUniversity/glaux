@@ -176,6 +176,10 @@ def sbatch(script, dependency=None, dry_run=False):
     return out.strip().split(";")[0]
 
 
+# sacct query for peak memory per job step (MaxRSS: the largest task's peak).
+SACCT_ARGS = "-n -P --format=JobID,MaxRSS,NTasks"
+
+
 def job_active(jobid):
     try:
         out = subprocess.check_output(["squeue", "-h", "-j", jobid],
@@ -397,7 +401,9 @@ def write_job(machine, entries, run_dir, job_name, device, time, desc,
     lines += ["cat build_info.*.txt",
               "",
               "# run_step <label> <command...>: run in <label>/, log to "
-              "<label>.log, time to <label>.time",
+              "<label>.log, time to <label>.time.  Each step is one srun, so",
+              "# it is Slurm step $SLURM_JOB_ID.$step_id (for sacct memory).",
+              "step_id=0",
               "run_step() {",
               "  local label=$1; shift",
               "  mkdir -p \"$label\"",
@@ -407,7 +413,9 @@ def write_job(machine, entries, run_dir, job_name, device, time, desc,
               "  (cd \"$label\" && \"$@\") > \"$label.log\" 2>&1",
               "  rc=$?",
               "  t1=$(date +%s.%N)",
-              "  echo \"rc=$rc start=$t0 end=$t1\" > \"$label.time\"",
+              "  echo \"rc=$rc start=$t0 end=$t1 slurm_step=$step_id\" "
+              "> \"$label.time\"",
+              "  step_id=$((step_id + 1))",
               "  grep -E 'zone-cycles/(cpu_second|omp_wsecond)|^time=.*cycle=' "
               "\"$label.log\" || echo \"    (no zone-cycles reported, rc=$rc)\"",
               "}",
@@ -425,7 +433,12 @@ def write_job(machine, entries, run_dir, job_name, device, time, desc,
                     nlim=nlim or b["nlim"], profiler=prof,
                     build_info="build_info.%s-%s.txt" % (b["code"], b["build"]))
         steps_meta.append(meta)
-    lines.append("\necho \"End Time        : $(date)\"\n")
+    lines += ["",
+              "# Peak memory per step; collect re-queries sacct if this is "
+              "incomplete.",
+              "sacct %s -j \"$SLURM_JOB_ID\" > sacct.txt 2>/dev/null || true"
+              % SACCT_ARGS,
+              "echo \"End Time        : $(date)\"", ""]
 
     script = os.path.join(run_dir, "job.sh")
     with open(script, "w") as f:
@@ -456,7 +469,8 @@ PATTERNS = {
 FIELDS = ["cluster", "machine", "bench", "code", "build", "device", "run",
           "jobid", "step", "nodes", "ranks", "threads", "gpus", "units",
           "cells_per_unit", "cycles", "zcps", "zcps_per_unit", "efficiency",
-          "solver_s", "s_per_cycle", "wall_s", "rc", "profiler", "commit"]
+          "solver_s", "s_per_cycle", "wall_s", "rss_gb", "node_rss_gb", "rc",
+          "profiler", "commit"]
 
 
 def parse_step(run_dir, s):
@@ -475,7 +489,52 @@ def parse_step(run_dir, s):
             kv = dict(x.split("=", 1) for x in f.read().split())
         res["rc"] = int(kv["rc"])
         res["wall"] = float(kv["end"]) - float(kv["start"])
+        if "slurm_step" in kv:
+            res["slurm_step"] = int(kv["slurm_step"])
     return res
+
+
+def rss_bytes(text):
+    """A sacct memory figure ("123456K", "1.50G", "0") in bytes, or None."""
+    m = re.match(r"([0-9.]+)([KMGTP]?)$", text.strip())
+    if not m:
+        return None
+    return float(m.group(1)) * 1024**" KMGTP".index(m.group(2) or " ")
+
+
+def parse_sacct(text):
+    """{step number: MaxRSS in bytes} from `sacct SACCT_ARGS` output."""
+    out = {}
+    for line in text.splitlines():
+        fields = line.split("|")
+        m = re.match(r"\d+\.(\d+)$", fields[0])
+        rss = rss_bytes(fields[1]) if m and len(fields) > 1 else None
+        if rss is not None:
+            out[int(m.group(1))] = rss
+    return out
+
+
+def step_memory(run_dir, jobid, nsteps):
+    """Peak memory of each Slurm step of a run, from the sacct.txt the job
+    wrote, or from sacct (cached in sacct.txt) if that file is incomplete."""
+    path = os.path.join(run_dir, "sacct.txt")
+    mem = {}
+    if os.path.exists(path):
+        with open(path) as f:
+            mem = parse_sacct(f.read())
+    if len(mem) < nsteps and jobid:
+        try:
+            text = subprocess.check_output(
+                ["sacct"] + shlex.split(SACCT_ARGS) + ["-j", jobid],
+                universal_newlines=True, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            return mem
+        fresh = parse_sacct(text)
+        if len(fresh) > len(mem):
+            mem = fresh
+            with open(path, "w") as f:
+                f.write(text)
+    return mem
 
 
 def read_kv(path):
@@ -503,6 +562,7 @@ def collect_rows(run_root, cluster=None, machine=None):
         jobs = sorted(glob.glob(os.path.join(run_dir, "slurm-*.out")))
         jobid = re.sub(r".*slurm-(\d+)\.out", r"\1", jobs[-1]) if jobs else ""
         base = {}
+        mem = step_memory(run_dir, jobid, len(meta["steps"]))
         for s in meta["steps"]:
             # Older runs kept benchmark details only at the top level.
             for k in ("bench", "code", "build", "device"):
@@ -523,6 +583,10 @@ def collect_rows(run_root, cluster=None, machine=None):
             solver = r.get("omp_time", r.get("cpu_time"))
             spc = solver / r["cycle"] if solver and r.get("cycle") else None
             per = zcps / units if zcps else None
+            # Largest rank's peak RSS; times ranks per node, an upper bound
+            # on the memory a node needs.
+            rss = mem.get(r.get("slurm_step"))
+            rss = rss / 1024**3 if rss is not None else None
             if per and s["bench"] not in base:
                 base[s["bench"]] = per
             b0 = base.get(s["bench"])
@@ -543,6 +607,9 @@ def collect_rows(run_root, cluster=None, machine=None):
                        solver_s="%.2f" % solver if solver else "",
                        s_per_cycle="%.4g" % spc if spc else "",
                        wall_s="%.2f" % r["wall"] if "wall" in r else "",
+                       rss_gb="%.2f" % rss if rss is not None else "",
+                       node_rss_gb=("%.1f" % (rss * s["ranks_per_node"])
+                                    if rss is not None else ""),
                        rc=r.get("rc", ""), profiler=s.get("profiler", ""),
                        commit=info.get("commit", "")[:12])
             rows.append(row)
@@ -580,7 +647,8 @@ def write_csv(path, rows, merge=False):
 
 def print_table(rows):
     cols = ["step", "nodes", "ranks", "threads", "gpus", "cycles", "zcps",
-            "zcps_per_unit", "efficiency", "s_per_cycle", "wall_s", "rc"]
+            "zcps_per_unit", "efficiency", "s_per_cycle", "wall_s",
+            "node_rss_gb", "rc"]
     key = None
     for r in rows:
         k = (r["machine"], r["job"], r["run"])

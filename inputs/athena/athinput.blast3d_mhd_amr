@@ -16,19 +16,19 @@ xorder      = 2
 ncycle_out  = 10
 
 <mesh>
-nx1        = 128
+nx1        = 256
 x1min      = -0.5
 x1max      =  0.5
 ix1_bc     = periodic
 ox1_bc     = periodic
 
-nx2        = 128
+nx2        = 256
 x2min      = -0.5
 x2max      =  0.5
 ix2_bc     = periodic
 ox2_bc     = periodic
 
-nx3        = 128
+nx3        = 256
 x3min      = -0.5
 x3max      =  0.5
 ix3_bc     = periodic
@@ -40,9 +40,9 @@ numlevel       = 3
 derefine_count = 5
 
 <meshblock>
-nx1        = 16
-nx2        = 16
-nx3        = 16
+nx1        = 32
+nx2        = 32
+nx3        = 32
 
 <hydro>
 gamma           = 1.666666666667

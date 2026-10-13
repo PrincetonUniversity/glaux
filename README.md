@@ -98,8 +98,8 @@ linear-wave runs size the domain so that every run has the same cubic cells.
 | `athena-mhd-node`, `athenak-mhd-node` | both, CPU | Weak scaling 1, 2, 4, … ranks up to a full node, 64³ cells/rank (Athena++ in 32³ MeshBlocks, AthenaK in one 64³ block). The 1-rank number is single-core speed; the falloff shows memory-bandwidth saturation. |
 | `*-mhd-multinode` | both, CPU | Weak scaling 1, 2, 4, … full nodes (up to `max_nodes`). Shows the interconnect. |
 | `athenak-mhd-hybrid` | AthenaK, CPU | Full node, ranks × OpenMP threads = cores (1×64, 2×32, …), same work per core. |
-| `athena-blast-amr` | Athena++, CPU | Blast wave on a full node: 128³ root with 3 levels of AMR (exercises refinement and load balancing), then the same problem on a uniform 512³ mesh, the finest AMR resolution. Compare `s_per_cycle`. The uniform step needs roughly 70–100 GB of memory. |
-| `athenak-blast` | AthenaK, CPU | The same blast wave on the uniform 512³ mesh only. AthenaK can only refine on density, which is uniform in this problem (`drat = 1`). Both codes use the same setup: unit cube, radius 0.1, sharp edge, B along x. |
+| `athena-blast-amr` | Athena++, CPU | Blast wave: 256³ root in 32³ MeshBlocks with 3 levels of AMR on a full node (exercises refinement and load balancing), then the same problem on a uniform 1024³ mesh, the finest AMR resolution, on `max_nodes` nodes. The uniform step needs roughly 650–950 GB in total; its `node_rss_gb` gives the smallest node count that fits. Compare `s_per_cycle` × `units` (core-seconds per cycle). |
+| `athenak-blast` | AthenaK, CPU | The same blast wave on a uniform 512³ mesh only (about 70–100 GB). AthenaK can only refine on density, which is uniform in this problem (`drat = 1`). Both codes use the same setup: unit cube, radius 0.1, sharp edge, B along x. |
 | `*-ot2d` | both, CPU | 2D Orszag-Tang vortex, 4096² in 64² MeshBlocks, strong scaling on 1, 2, 4 full nodes (up to `max_nodes`). |
 | `*-ot2d-mb32` | both, CPU | 2D Orszag-Tang sized to the node, in 32² MeshBlocks with square cells on the unit square. On the largest node count each rank gets the fewest blocks *k* that make the block grid square; on 4 nodes that is 512² with *k* = 1 for 64 cores/node, 1024² with *k* = 2 for 128, 1536² with *k* = 6 for 96. Strong scaling on 1, 2, 4 nodes (up to `max_nodes`); small and communication-heavy. |
 | `athena-io-hdf5` | Athena++ | Same run with and without an HDF5 dump every 2 cycles. The wall-time difference is the I/O cost. Only runs if the toolchain sets `ATHENA_HDF5_FLAGS`. |
@@ -219,6 +219,11 @@ The columns:
   take the same time step.
 - `wall_s`: wall time of the whole `srun`, including startup. Use it for the
   I/O benchmark.
+- `rss_gb`: peak resident memory of the largest rank, from Slurm accounting
+  (`sacct` MaxRSS, saved in the run's `sacct.txt`). Slurm samples it every
+  30 s or so by default, so very short steps may read low.
+- `node_rss_gb`: `rss_gb` × ranks per node, an upper bound on the memory a
+  node needs for that step. Use it to size memory-bound runs.
 - `commit`: code commit, from the build's `build_info.txt`.
 
 ## Updating the codes

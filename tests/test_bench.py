@@ -4,6 +4,7 @@
 """
 
 import csv
+import json
 import os
 import re
 import sys
@@ -163,6 +164,50 @@ class TestParse(unittest.TestCase):
         self.assertEqual(r["zc_cpu"], 2.62144e7)
         self.assertEqual(r["cpu_time"], 0.5)
         self.assertNotIn("zc_omp", r)
+
+
+SACCT = """\
+12345||
+12345.batch|5120K|1
+12345.extern|0|2
+12345.0|1572864K|64
+12345.1|3.25G|128
+"""
+
+
+class TestMemory(unittest.TestCase):
+
+    def test_rss_bytes(self):
+        self.assertEqual(bench.rss_bytes("2048K"), 2 * 1024**2)
+        self.assertEqual(bench.rss_bytes("1.5G"), 1.5 * 1024**3)
+        self.assertEqual(bench.rss_bytes("0"), 0)
+        self.assertIsNone(bench.rss_bytes(""))
+
+    def test_parse_sacct_keeps_numbered_steps(self):
+        self.assertEqual(bench.parse_sacct(SACCT),
+                         {0: 1.5 * 1024**3, 1: 3.25 * 1024**3})
+
+    def test_collect_reports_rss_per_step(self):
+        steps = [dict(label=label, nodes=nodes, ranks_per_node=64, threads=1,
+                      gpus_per_rank=0, cells_per_unit=None)
+                 for label, nodes in (("amr", 1), ("uniform", 2))]
+        meta = dict(machine="m_t", cluster="m", mode="bench", bench="b",
+                    code="athena", build="blast", device="cpu",
+                    created="20260101-000000", steps=steps)
+        with tempfile.TemporaryDirectory() as root:
+            run = os.path.join(root, "m_t", "b", meta["created"])
+            os.makedirs(run)
+            with open(os.path.join(run, "bench.json"), "w") as f:
+                json.dump(meta, f)
+            with open(os.path.join(run, "sacct.txt"), "w") as f:
+                f.write(SACCT)
+            open(os.path.join(run, "slurm-12345.out"), "w").close()
+            for i, s in enumerate(steps):
+                with open(os.path.join(run, s["label"] + ".time"), "w") as f:
+                    f.write("rc=0 start=0 end=1 slurm_step=%d\n" % i)
+            rows = bench.collect_rows(root)
+        self.assertEqual([(r["rss_gb"], r["node_rss_gb"]) for r in rows],
+                         [("1.50", "96.0"), ("3.25", "208.0")])
 
 
 def row(machine, run, step, zcps):

@@ -202,20 +202,24 @@ def define(cluster):
                 30, "00:30:00",
                 "MHD linear wave, full node, MPI ranks x OpenMP threads"))
 
-        # 4. Blast wave on a full node, the same problem in both codes.
-        #    Athena++: root 128^3 + 2 levels of AMR (refinement + load
-        #    balancing), then a static 512^3 mesh (the finest AMR resolution)
-        #    for comparison.  AthenaK can only refine on density, which is
-        #    uniform here (drat = 1), so it runs the uniform mesh only.
+        # 4. Blast wave, the same problem in both codes.
+        #    Athena++: root 256^3 + 2 levels of AMR (refinement + load
+        #    balancing) on a full node, then a static 1024^3 mesh (the finest
+        #    AMR resolution) for comparison.  That needs ~650-950 GB, so it
+        #    runs on max_nodes nodes; its memory use (collect: rss_gb) sets
+        #    the smallest safe node count.  AthenaK can only refine on
+        #    density, which is uniform here (drat = 1), so it runs a uniform
+        #    mesh only.
         if code == "athena":
             out.append(bench(
                 "athena-blast-amr", code, blast_build, "cpu",
                 "inputs/athena/athinput.blast3d_mhd_amr",
                 [step("amr", 1, cores),
-                 step("uniform512", 1, cores,
+                 step("uniform1024", cluster.max_nodes, cores,
                       input="inputs/athena/athinput.blast3d_mhd_uniform")],
                 100, "00:45:00",
-                "MHD blast wave, 3-level AMR vs uniform 512^3, full node"))
+                "MHD blast wave, 3-level AMR on 1 node vs uniform 1024^3 on "
+                "%d nodes" % cluster.max_nodes))
         else:
             out.append(bench(
                 "athenak-blast", code, blast_build, "cpu",
