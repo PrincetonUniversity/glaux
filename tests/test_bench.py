@@ -1,0 +1,207 @@
+"""Checks for bench.py and benchmarks.py that need no cluster.
+
+    python3 -m unittest discover tests
+"""
+
+import csv
+import os
+import re
+import sys
+import tempfile
+import types
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+
+import bench        # noqa: E402
+import benchmarks   # noqa: E402
+
+# (cores/node, max_nodes, GPUs/node, GPU max_nodes): a spread of node shapes.
+CLUSTERS = [(64, 4, 4, 2), (96, 2, 4, 1), (128, 4, 8, 2), (48, 1, 4, 1),
+            (192, 4, 8, 4), (56, 4, 4, 2), (64, 4, 0, 1)]
+
+
+def fake_cluster(cores, max_nodes, gpus, gpu_max_nodes):
+    return types.SimpleNamespace(
+        cores_per_node=cores, max_nodes=max_nodes, gpus_per_node=gpus,
+        gpu_cores_per_node=cores, gpu_max_nodes=gpu_max_nodes)
+
+
+def read_input(path):
+    """An input file as {"block/name": value}."""
+    params, block = {}, None
+    with open(path) as f:
+        for line in f:
+            line = line.split("#")[0].strip()
+            m = re.match(r"<(\w+)>", line)
+            if m:
+                block = m.group(1)
+            elif "=" in line and block:
+                k, v = (x.strip() for x in line.split("=", 1))
+                params["%s/%s" % (block, k)] = v
+    return params
+
+
+class TestBenchmarks(unittest.TestCase):
+
+    def steps(self):
+        for shape in CLUSTERS:
+            cl = fake_cluster(*shape)
+            for b in benchmarks.define(cl):
+                for s in b["steps"]:
+                    yield cl, b, s
+
+    def test_mesh_divides_into_blocks_with_a_block_per_rank(self):
+        for cl, b, s in self.steps():
+            p = read_input(os.path.join(REPO, s["input"] or b["input"]))
+            p.update({k: str(v) for k, v in s["overrides"].items()})
+            nblocks = 1
+            for i in (1, 2, 3):
+                n = int(p["mesh/nx%d" % i])
+                m = int(p["meshblock/nx%d" % i])
+                with self.subTest(cores=cl.cores_per_node, bench=b["name"],
+                                  step=s["label"], dim=i):
+                    self.assertEqual(n % m, 0)
+                nblocks *= n // m
+            with self.subTest(cores=cl.cores_per_node, bench=b["name"],
+                              step=s["label"]):
+                self.assertGreaterEqual(nblocks,
+                                        s["nodes"] * s["ranks_per_node"])
+
+    def test_steps_respect_max_nodes(self):
+        for cl, b, s in self.steps():
+            limit = cl.gpu_max_nodes if b["device"] == "gpu" else cl.max_nodes
+            with self.subTest(cores=cl.cores_per_node, bench=b["name"],
+                              step=s["label"]):
+                self.assertLessEqual(s["nodes"], limit)
+
+    def test_steps_fit_on_a_node(self):
+        for cl, b, s in self.steps():
+            with self.subTest(cores=cl.cores_per_node, bench=b["name"],
+                              step=s["label"]):
+                if b["device"] == "gpu":
+                    self.assertLessEqual(s["ranks_per_node"] *
+                                         s["gpus_per_rank"], cl.gpus_per_node)
+                else:
+                    self.assertLessEqual(s["ranks_per_node"] * s["threads"],
+                                         cl.cores_per_node)
+
+    def test_factor3(self):
+        for n in range(1, 200):
+            dims = benchmarks.factor3(n)
+            self.assertEqual(dims[0] * dims[1] * dims[2], n)
+        self.assertEqual(benchmarks.factor3(64), (4, 4, 4))
+        self.assertEqual(benchmarks.factor3(512), (8, 8, 8))
+
+    def test_squarefree_part(self):
+        for n in range(1, 500):
+            k = benchmarks.squarefree_part(n)
+            root = int(round((n * k)**0.5))
+            self.assertEqual(root * root, n * k)
+            # k is the smallest such factor
+            for j in range(1, k):
+                r = int(round((n * j)**0.5))
+                self.assertNotEqual(r * r, n * j)
+
+    def test_nodes_upto(self):
+        self.assertEqual(benchmarks.nodes_upto((1, 2, 4), 4), [1, 2, 4])
+        self.assertEqual(benchmarks.nodes_upto((1, 2, 4), 3), [1, 2])
+        self.assertEqual(benchmarks.nodes_upto((1, 2, 4), 1), [1])
+        self.assertEqual(benchmarks.nodes_upto((2, 4), 1), [1])
+
+
+# Tails of real logs, in the formats printed by Athena++ (src/main.cpp) and
+# AthenaK (src/driver/driver.cpp).
+ATHENA_LOG = """\
+cycle=49 time=1.2000000000000000e-01 dt=2.4000000000000000e-03
+Terminating on cycle limit
+time=1.2240000000000000e-01 cycle=50
+tlim=1e+10 nlim=50
+
+zone-cycles = 13107200
+cpu time used  = 2.0000000000000000e+00
+zone-cycles/cpu_second = 6.5536000000000000e+06
+
+omp wtime used = 1.0000000000000000e+00
+zone-cycles/omp_wsecond = 1.3107200000000000e+07
+"""
+
+ATHENAK_LOG = """\
+cycle=49 time=1.20e-01 dt=2.40e-03
+Terminating on cycle limit
+time=1.224e-01 cycle=50
+tlim=1e+10 nlim=50
+
+zone-cycles = 13107200
+cpu time used  = 5.0e-01
+zone-cycles/cpu_second = 2.62144e+07
+"""
+
+
+class TestParse(unittest.TestCase):
+
+    def parse(self, log):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "n001.log"), "w") as f:
+                f.write(log)
+            with open(os.path.join(d, "n001.time"), "w") as f:
+                f.write("rc=0 start=100.0 end=103.5\n")
+            return bench.parse_step(d, {"label": "n001"})
+
+    def test_athena(self):
+        r = self.parse(ATHENA_LOG)
+        self.assertEqual(r["cycle"], 50)
+        self.assertEqual(r["zc_omp"], 1.31072e7)
+        self.assertEqual(r["omp_time"], 1.0)
+        self.assertEqual(r["rc"], 0)
+        self.assertAlmostEqual(r["wall"], 3.5)
+
+    def test_athenak(self):
+        r = self.parse(ATHENAK_LOG)
+        self.assertEqual(r["cycle"], 50)
+        self.assertEqual(r["zc_cpu"], 2.62144e7)
+        self.assertEqual(r["cpu_time"], 0.5)
+        self.assertNotIn("zc_omp", r)
+
+
+def row(machine, run, step, zcps):
+    r = dict.fromkeys(bench.FIELDS, "")
+    r.update(cluster="c", machine=machine, bench="b", run=run, step=step,
+             zcps=zcps)
+    return r
+
+
+class TestWriteCsv(unittest.TestCase):
+
+    def read(self, path):
+        with open(path, newline="") as f:
+            return [(r["machine"], r["run"], r["step"], r["zcps"])
+                    for r in csv.DictReader(f)]
+
+    def test_merge_keeps_other_rows_and_replaces_matching_ones(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "c.csv")
+            bench.write_csv(path, [row("intel", "r1", "n001", "1"),
+                                   row("intel", "r1", "n002", "2"),
+                                   row("gcc", "r1", "n001", "3")])
+            kept = bench.write_csv(path, [row("intel", "r1", "n002", "20"),
+                                          row("intel", "r2", "n001", "4")],
+                                   merge=True)
+            self.assertEqual(kept, 2)
+            self.assertEqual(self.read(path), [
+                ("gcc", "r1", "n001", "3"),
+                ("intel", "r1", "n001", "1"),
+                ("intel", "r1", "n002", "20"),
+                ("intel", "r2", "n001", "4")])
+
+    def test_without_merge_the_file_is_replaced(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "c.csv")
+            bench.write_csv(path, [row("gcc", "r1", "n001", "3")])
+            bench.write_csv(path, [row("intel", "r1", "n001", "1")])
+            self.assertEqual(self.read(path), [("intel", "r1", "n001", "1")])
+
+
+if __name__ == "__main__":
+    unittest.main()

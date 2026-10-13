@@ -49,5 +49,8 @@ gamma       = 1.6666667
 pi_amb        = 0.1
 b_amb         = 1.0
 prat          = 100.
-inner_radius  = 0.1
+drat          = 2.0         # density contrast: the AMR criterion is the density
+                            # slope, so a uniform density never refines
+inner_radius  = 0.0         # width of the edge ramp (rin = outer - inner), not a
+                            # radius; 0 gives a sharp edge like Athena++ ramp = 0
 outer_radius  = 0.1

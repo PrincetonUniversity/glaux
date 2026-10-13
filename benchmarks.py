@@ -37,7 +37,8 @@ CPU_CELLS_PER_RANK = 64      # 64^3 cells per MPI rank
 GPU_CELLS_PER_GPU = 256      # 256^3 cells per GPU
 GPU_BLOCK = 128              # MeshBlock size on GPUs
 
-# Node counts for the 2D Orszag-Tang strong-scaling runs (CPU and GPU).
+# Node counts for the 2D Orszag-Tang strong-scaling runs (CPU and GPU), cut
+# to the cluster's max_nodes (CPU) or gpu max_nodes (GPU).
 OT_NODES = (1, 2, 4)
 # Node-scaled CPU Orszag-Tang: OT_BLOCK^2 MeshBlocks, as few per rank as
 # possible (on the largest node count) while keeping square cells.
@@ -72,6 +73,11 @@ def factor3(n):
             if best is None or score < best[0]:
                 best = (score, dims)
     return best[1]
+
+
+def nodes_upto(counts, max_nodes):
+    """The node counts in `counts` that fit in `max_nodes` (at least 1)."""
+    return [n for n in counts if n <= max_nodes] or [1]
 
 
 def squarefree_part(n):
@@ -201,35 +207,36 @@ def define(cluster):
             "MHD blast wave, 3-level AMR vs uniform 512^3, full node"))
 
         # 5. 2D Orszag-Tang vortex, fixed 4096^2 mesh on 1, 2, 4 full nodes
-        #    (strong scaling).
+        #    (up to max_nodes; strong scaling).
         ot_inp = ("inputs/athena/athinput.orszag_tang2d" if code == "athena"
                   else "inputs/athenak/orszag_tang2d.athinput")
+        ot_nodes = nodes_upto(OT_NODES, cluster.max_nodes)
         out.append(bench(
             "%s-ot2d" % code, code, ot_build, "cpu", ot_inp,
-            [step("N%02d" % nn, nn, cores) for nn in OT_NODES], 200,
+            [step("N%02d" % nn, nn, cores) for nn in ot_nodes], 200,
             "00:30:00",
             "2D MHD Orszag-Tang 4096^2, strong scaling on %s nodes"
-            % ",".join(map(str, OT_NODES))))
+            % ",".join(map(str, ot_nodes))))
 
         # 5b. 2D Orszag-Tang sized to the node, in 32^2 MeshBlocks.  The
         #     problem needs the periodic unit square, so square cells need a
-        #     square grid of blocks: on 4 nodes each rank gets the fewest
-        #     blocks k that make 4*cores*k a perfect square (k = 1 for 64
-        #     cores/node, 2 for 128, 6 for 96).  A small, communication-heavy
-        #     strong-scaling test.
-        ranks = max(OT_NODES) * cores
+        #     square grid of blocks: on the largest node count N each rank
+        #     gets the fewest blocks k that make N*cores*k a perfect square
+        #     (on 4 nodes, k = 1 for 64 cores/node, 2 for 128, 6 for 96).  A
+        #     small, communication-heavy strong-scaling test.
+        ranks = max(ot_nodes) * cores
         k = squarefree_part(ranks)
         side = int(round((ranks * k)**0.5)) * OT_BLOCK
         ov = {"mesh/nx1": side, "mesh/nx2": side,
               "meshblock/nx1": OT_BLOCK, "meshblock/nx2": OT_BLOCK}
         out.append(bench(
             "%s-ot2d-mb%d" % (code, OT_BLOCK), code, ot_build, "cpu", ot_inp,
-            [step("N%02d" % nn, nn, cores, overrides=ov) for nn in OT_NODES],
+            [step("N%02d" % nn, nn, cores, overrides=ov) for nn in ot_nodes],
             1000, "00:30:00",
             "2D MHD Orszag-Tang %d^2 (%d^2 MeshBlocks, %d per rank on %d "
             "nodes), strong scaling on %s nodes"
-            % (side, OT_BLOCK, k, max(OT_NODES),
-               ",".join(map(str, OT_NODES)))))
+            % (side, OT_BLOCK, k, max(ot_nodes),
+               ",".join(map(str, ot_nodes)))))
 
     # 6. HDF5 I/O (Athena++): identical runs with and without output; the
     #    wall-time difference is the I/O cost.  Athena++ can only override
@@ -300,15 +307,16 @@ def define(cluster):
             "MHD blast wave, 3-level AMR vs uniform 512^3, %d GPUs" % gpus))
 
         # 11. 2D Orszag-Tang vortex, fixed 8192^2 mesh in 512^2 MeshBlocks on
-        #     1, 2, 4 full GPU nodes (strong scaling).
+        #     1, 2, 4 full GPU nodes (up to gpu max_nodes; strong scaling).
+        ot_nodes = nodes_upto(OT_NODES, cluster.gpu_max_nodes)
         ov = {"mesh/nx1": 8192, "mesh/nx2": 8192,
               "meshblock/nx1": 512, "meshblock/nx2": 512}
         out.append(bench(
             "athenak-gpu-ot2d", "athenak", "gpu", "gpu",
             "inputs/athenak/orszag_tang2d.athinput",
             [step("N%02d" % nn, nn, gpus, gpus_per_rank=1, overrides=ov)
-             for nn in OT_NODES], 500, "00:30:00",
+             for nn in ot_nodes], 500, "00:30:00",
             "2D MHD Orszag-Tang 8192^2, strong scaling on %s GPU nodes"
-            % ",".join(map(str, OT_NODES))))
+            % ",".join(map(str, ot_nodes))))
 
     return out

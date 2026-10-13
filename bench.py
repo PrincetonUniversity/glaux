@@ -547,6 +547,35 @@ def collect_rows(run_root, cluster=None, machine=None):
     return rows
 
 
+def row_key(r):
+    return tuple(str(r[k]) for k in ("machine", "bench", "run", "step"))
+
+
+def write_csv(path, rows, merge=False):
+    """Write rows to a CSV.  With `merge`, keep the rows already in the file
+    that `rows` doesn't replace (same machine, bench, run and step), so a
+    filtered collect or a pruned runs/ directory doesn't drop committed
+    results.  Returns the number of earlier rows kept."""
+    merged = {}
+    if merge and os.path.exists(path):
+        with open(path, newline="") as f:
+            for r in csv.DictReader(f):
+                merged[row_key(r)] = r
+    kept = len(merged)
+    for r in rows:
+        if row_key(r) in merged:
+            kept -= 1
+        merged[row_key(r)] = r
+    # Group by run; the sort is stable, so steps keep their order.
+    out = sorted(merged.values(), key=lambda r: (r["machine"], r["bench"],
+                                                 r["run"]))
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(out)
+    return kept
+
+
 def print_table(rows):
     cols = ["step", "nodes", "ranks", "threads", "gpus", "cycles", "zcps",
             "zcps_per_unit", "efficiency", "s_per_cycle", "wall_s", "rc"]
@@ -715,14 +744,17 @@ def cmd_collect(args):
               if failures else "\nAll %d steps passed" % len(rows))
         sys.exit(1 if failures else 0)
     print_table(rows)
+    if args.output:
+        write_csv(args.output, rows)
+        print("\nWrote %s (%d rows)" % (args.output, len(rows)))
+        return
     os.makedirs(os.path.join(REPO, "results"), exist_ok=True)
     for cluster in sorted({r["cluster"] for r in rows}):
-        out = args.output or os.path.join(REPO, "results", cluster + ".csv")
-        with open(out, "w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
-            w.writeheader()
-            w.writerows(r for r in rows if r["cluster"] == cluster)
-        print("\nWrote %s" % out)
+        out = os.path.join(REPO, "results", cluster + ".csv")
+        new = [r for r in rows if r["cluster"] == cluster]
+        kept = write_csv(out, new, merge=True)
+        print("\nUpdated %s (%d rows collected, %d earlier rows kept)"
+              % (out, len(new), kept))
 
 
 def main():
@@ -786,8 +818,9 @@ def main():
     sp.add_argument("--verify", action="store_true",
                     help="report the latest --verify runs as PASS/FAIL "
                          "(exit status 1 if any failed)")
-    sp.add_argument("-o", "--output", help="CSV path (default "
-                                           "results/<cluster>.csv)")
+    sp.add_argument("-o", "--output",
+                    help="write all collected rows to this CSV instead of "
+                         "merging them into results/<cluster>.csv")
     sp.set_defaults(func=cmd_collect)
 
     args = p.parse_args()
