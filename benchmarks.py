@@ -15,11 +15,13 @@ of each run), so results are comparable across clusters and toolchains.
 # --------------------------------------------------------------------------
 # Athena++: arguments to configure.py.  The toolchain's ATHENA_CONFIGURE_FLAGS
 # (from the .env file) are appended; @HDF5@ expands to ATHENA_HDF5_FLAGS.
+# Pure MPI, one rank per core: -omp would make MPI_Init_thread request
+# MPI_THREAD_MULTIPLE, which can slow communication.
 ATHENA_BUILDS = {
-    "linwave": "--prob=linear_wave -b --flux=hlld -mpi -omp",
-    "linwave-hdf5": "--prob=linear_wave -b --flux=hlld -mpi -omp @HDF5@",
-    "blast": "--prob=blast -b --flux=hlld -mpi -omp",
-    "ot": "--prob=orszag_tang -b --flux=hlld -mpi -omp",
+    "linwave": "--prob=linear_wave -b --flux=hlld -mpi",
+    "linwave-hdf5": "--prob=linear_wave -b --flux=hlld -mpi @HDF5@",
+    "blast": "--prob=blast -b --flux=hlld -mpi",
+    "ot": "--prob=orszag_tang -b --flux=hlld -mpi",
 }
 
 # AthenaK: (device, extra CMake flags).  The toolchain's
@@ -34,6 +36,9 @@ ATHENAK_BUILDS = {
 
 # Cells per rank (CPU) and per GPU for the weak-scaling linear-wave runs.
 CPU_CELLS_PER_RANK = 64      # 64^3 cells per MPI rank
+# MeshBlock size for the 3D CPU runs: Athena++ splits each rank's 64^3 into
+# 32^3 blocks; AthenaK uses one 64^3 block per rank.
+CPU_BLOCK = {"athena": 32, "athenak": 64}
 GPU_CELLS_PER_GPU = 256      # 256^3 cells per GPU
 GPU_BLOCK = 128              # MeshBlock size on GPUs
 
@@ -110,6 +115,13 @@ def weak_mesh(nblocks, block):
     return ov
 
 
+def cpu_weak_mesh(code, ranks):
+    """Mesh overrides for CPU_CELLS_PER_RANK^3 cells on each of `ranks` ranks,
+    in the code's CPU_BLOCK^3 MeshBlocks."""
+    block = CPU_BLOCK[code]
+    return weak_mesh(ranks * (CPU_CELLS_PER_RANK // block)**3, block)
+
+
 def step(label, nodes, ranks_per_node, threads=1, gpus_per_rank=0,
          overrides=None, cells_per_unit=None, input=None):
     """One srun call.
@@ -142,9 +154,10 @@ def define(cluster):
     cores = cluster.cores_per_node
     out = []
 
+    # omp_build is None for Athena++: it always runs one rank per core.
     for code, inp, build, omp_build, blast_build, ot_build in (
             ("athena", "inputs/athena/athinput.linwave3d_mhd",
-             "linwave", "linwave", "blast", "ot"),
+             "linwave", None, "blast", "ot"),
             ("athenak", "inputs/athenak/linwave3d_mhd.athinput",
              "cpu", "cpu-omp", "cpu-blast", "cpu")):
         n = CPU_CELLS_PER_RANK
@@ -152,7 +165,7 @@ def define(cluster):
         # 1. Intra-node weak scaling: 1, 2, 4, ... ranks on one node with a
         #    fixed 64^3 cells per rank.  Shows single-core speed and how
         #    throughput saturates as memory bandwidth runs out.
-        steps = [step("n%03d" % r, 1, r, overrides=weak_mesh(r, n),
+        steps = [step("n%03d" % r, 1, r, overrides=cpu_weak_mesh(code, r),
                       cells_per_unit=n**3)
                  for r in powers_of_two_upto(cores)]
         out.append(bench(
@@ -164,7 +177,7 @@ def define(cluster):
         # 2. Multi-node weak scaling on full nodes: interconnect.
         if cluster.max_nodes > 1:
             steps = [step("N%02d" % nn, nn, cores,
-                          overrides=weak_mesh(nn * cores, n),
+                          overrides=cpu_weak_mesh(code, nn * cores),
                           cells_per_unit=n**3)
                      for nn in powers_of_two_upto(cluster.max_nodes)]
             out.append(bench(
@@ -173,22 +186,21 @@ def define(cluster):
                 "MHD linear wave, weak scaling 1..%d full nodes, %d^3/rank"
                 % (cluster.max_nodes, n)))
 
-        # 3. Hybrid MPI+OpenMP on a full node: same work per core, trade
-        #    ranks for threads.  32^3 MeshBlocks, 8 per core.
-        steps = []
-        for t in (1, 2, 4, 8, 16):
-            if t > cores or cores % t:
-                continue
-            r = cores // t
-            ov = weak_mesh(r * 8 * t, 32)
-            if code == "athena":
-                ov["mesh/num_threads"] = t
-            steps.append(step("t%02d" % t, 1, r, threads=t, overrides=ov,
-                              cells_per_unit=8 * 32**3))
-        out.append(bench(
-            "%s-mhd-hybrid" % code, code, omp_build, "cpu", inp, steps, 30,
-            "00:30:00",
-            "MHD linear wave, full node, MPI ranks x OpenMP threads"))
+        # 3. Hybrid MPI+OpenMP on a full node (AthenaK only): same work per
+        #    core, trade ranks for threads.  32^3 MeshBlocks, 8 per core.
+        if omp_build:
+            steps = []
+            for t in (1, 2, 4, 8, 16):
+                if t > cores or cores % t:
+                    continue
+                r = cores // t
+                steps.append(step("t%02d" % t, 1, r, threads=t,
+                                  overrides=weak_mesh(r * 8 * t, 32),
+                                  cells_per_unit=8 * 32**3))
+            out.append(bench(
+                "%s-mhd-hybrid" % code, code, omp_build, "cpu", inp, steps,
+                30, "00:30:00",
+                "MHD linear wave, full node, MPI ranks x OpenMP threads"))
 
         # 4. Blast wave on a full node, the same problem in both codes.
         #    Athena++: root 128^3 + 2 levels of AMR (refinement + load
@@ -246,7 +258,7 @@ def define(cluster):
     # 6. HDF5 I/O (Athena++): identical runs with and without output; the
     #    wall-time difference is the I/O cost.  Athena++ can only override
     #    parameters that already exist, so the I/O step uses its own input.
-    ov = weak_mesh(cores, CPU_CELLS_PER_RANK)
+    ov = cpu_weak_mesh("athena", cores)
     out.append(bench(
         "athena-io-hdf5", "athena", "linwave-hdf5", "cpu",
         "inputs/athena/athinput.linwave3d_mhd",

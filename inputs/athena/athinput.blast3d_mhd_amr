@@ -1,6 +1,6 @@
 <comment>
 problem   = 3D MHD blast wave with AMR -- AMR / load-balancing benchmark
-configure = --prob=blast -b --flux=hlld -mpi -omp
+configure = --prob=blast -b --flux=hlld -mpi
 # Fixed-size problem (strong scaling).  Exercises refinement, prolongation /
 # restriction, and MeshBlock redistribution in addition to the solver.
 

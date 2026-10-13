@@ -1,7 +1,7 @@
 <comment>
 problem   = 3D MHD blast wave, uniform mesh -- static-mesh equivalent of
             athinput.blast3d_mhd_amr at its finest resolution (128^3 x 4)
-configure = --prob=blast -b --flux=hlld -mpi -omp
+configure = --prob=blast -b --flux=hlld -mpi
 # Same physics and finest cell size as the AMR run, so the two take the same
 # time step; comparing time per cycle shows what AMR saves (or costs).
 

@@ -513,11 +513,13 @@ def collect_rows(run_root, cluster=None, machine=None):
             ranks = s["nodes"] * s["ranks_per_node"]
             gpus = ranks * s["gpus_per_rank"]
             units = gpus if s["device"] == "gpu" else ranks * s["threads"]
-            # Athena++ built with OpenMP reports a wall-clock rate too; prefer
-            # it because cpu_second sums CPU time over threads.
+            # Athena++ built with OpenMP (older runs) reports a wall-clock rate
+            # too; prefer it because cpu_second sums CPU time over threads.
+            # Pure-MPI Athena++ only has cpu_second: clock() CPU time of rank
+            # 0, which leaves out time spent blocked (not busy-polling).
             zcps = r.get("zc_omp", r.get("zc_cpu"))
-            # Solver time: Athena++'s OpenMP wall time if present (its "cpu
-            # time used" is CPU time); AthenaK reports wall time.
+            # Solver time: Athena++'s OpenMP wall time if present, else its
+            # CPU time; AthenaK reports wall time.
             solver = r.get("omp_time", r.get("cpu_time"))
             spc = solver / r["cycle"] if solver and r.get("cycle") else None
             per = zcps / units if zcps else None

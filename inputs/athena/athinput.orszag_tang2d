@@ -1,7 +1,7 @@
 <comment>
 problem   = 2D Orszag-Tang vortex -- strong-scaling benchmark
 reference = Orszag,S. & Tang,W., J. Fluid Mech., 90, 129 (1998)
-configure = --prob=orszag_tang -b --flux=hlld -mpi -omp
+configure = --prob=orszag_tang -b --flux=hlld -mpi
 # Fixed 4096^2 mesh in 64^2 MeshBlocks (4096 blocks), run on 1, 2 and 4
 # nodes.  No outputs: we time the solver.
 

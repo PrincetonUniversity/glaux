@@ -95,9 +95,9 @@ linear-wave runs size the domain so that every run has the same cubic cells.
 
 | Benchmark | Code | What it measures |
 |---|---|---|
-| `athena-mhd-node`, `athenak-mhd-node` | both, CPU | Weak scaling 1, 2, 4, … ranks up to a full node, 64³ cells/rank. The 1-rank number is single-core speed; the falloff shows memory-bandwidth saturation. |
+| `athena-mhd-node`, `athenak-mhd-node` | both, CPU | Weak scaling 1, 2, 4, … ranks up to a full node, 64³ cells/rank (Athena++ in 32³ MeshBlocks, AthenaK in one 64³ block). The 1-rank number is single-core speed; the falloff shows memory-bandwidth saturation. |
 | `*-mhd-multinode` | both, CPU | Weak scaling 1, 2, 4, … full nodes (up to `max_nodes`). Shows the interconnect. |
-| `*-mhd-hybrid` | both, CPU | Full node, ranks × OpenMP threads = cores (1×64, 2×32, …), same work per core. |
+| `athenak-mhd-hybrid` | AthenaK, CPU | Full node, ranks × OpenMP threads = cores (1×64, 2×32, …), same work per core. |
 | `athena-blast-amr` | Athena++, CPU | Blast wave on a full node: 128³ root with 3 levels of AMR (exercises refinement and load balancing), then the same problem on a uniform 512³ mesh, the finest AMR resolution. Compare `s_per_cycle`. The uniform step needs roughly 70–100 GB of memory. |
 | `athenak-blast` | AthenaK, CPU | The same blast wave on the uniform 512³ mesh only. AthenaK can only refine on density, which is uniform in this problem (`drat = 1`). Both codes use the same setup: unit cube, radius 0.1, sharp edge, B along x. |
 | `*-ot2d` | both, CPU | 2D Orszag-Tang vortex, 4096² in 64² MeshBlocks, strong scaling on 1, 2, 4 full nodes (up to `max_nodes`). |
@@ -117,7 +117,9 @@ Builds (`benchmarks.py: ATHENA_BUILDS / ATHENAK_BUILDS`):
 
 - Athena++ needs one executable per problem, so there are `linwave`,
   `linwave-hdf5`, `blast` and `ot`. Each is built in a private copy of the source
-  tree, because `configure.py` writes into the tree.
+  tree, because `configure.py` writes into the tree. Athena++ is built with MPI
+  only (no `-omp`) and always runs one rank per core: `-omp` makes it request
+  `MPI_THREAD_MULTIPLE`, which can slow communication.
 - AthenaK has `cpu` (MPI + Kokkos Serial), `cpu-omp` (+ OpenMP), `cpu-blast`,
   `gpu` and `gpu-blast`. The blast problem is not built into AthenaK, so it
   needs `-DPROBLEM=fluids/blast`.
@@ -147,7 +149,7 @@ and takes a time step, without spending hours on benchmarks:
 
 - Each benchmark contributes its smallest step, one per distinct input file.
   Smallest means fewest nodes, then cores, then GPUs; ties go to the step with
-  more threads, so the hybrid builds exercise OpenMP. This includes both the
+  more threads, so AthenaK's hybrid build exercises OpenMP. This includes both the
   AMR and the uniform step of `athena-blast-amr`.
 - Every step runs exactly 1 cycle (`time/nlim=1`).
 - All the steps go into one job per device (`verify-cpu`, `verify-gpu`), so
@@ -204,13 +206,15 @@ machine or pruning `runs/` doesn't drop committed results. To remove rows,
 edit the CSV. `-o <file>` writes the collected rows to a fresh file instead.
 The columns:
 
-- `zcps`: total zone-cycles per second. For Athena++ this is the wall-clock
-  `omp_wsecond` figure, because `cpu_second` sums CPU time over threads.
+- `zcps`: total zone-cycles per second. For Athena++ this is
+  `zone-cycles/cpu_second`, timed with `clock()` on rank 0: CPU time, which
+  matches wall time while ranks busy-poll in MPI but leaves out time spent
+  blocked. AthenaK's figure is wall time.
 - `zcps_per_unit`: per core (CPU) or per GPU. This is the number to compare
   across clusters.
 - `efficiency`: `zcps_per_unit` relative to the first step of the same run.
   This is weak-scaling efficiency for the sweeps.
-- `s_per_cycle`: solver wall time per cycle. Use it to compare an AMR run
+- `s_per_cycle`: solver time per cycle (CPU time for Athena++, as above). Use it to compare an AMR run
   with its uniform equivalent: both have the same finest cell size, so they
   take the same time step.
 - `wall_s`: wall time of the whole `srun`, including startup. Use it for the

@@ -1,6 +1,6 @@
 <comment>
 problem   = 3D MHD linear wave -- throughput benchmark
-configure = --prob=linear_wave -b --flux=hlld -mpi -omp
+configure = --prob=linear_wave -b --flux=hlld -mpi
 # Mesh size, MeshBlock size, domain extents, nlim and num_threads are
 # overridden on the command line by bench.py so that every run has cubic
 # cells and a fixed amount of work per rank.  No outputs: we time the solver.
