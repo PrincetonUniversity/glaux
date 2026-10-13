@@ -1,0 +1,59 @@
+<comment>
+problem   = 3D MHD blast wave, uniform mesh -- static-mesh equivalent of
+            athinput.blast3d_mhd_amr at its finest resolution (128^3 x 4)
+configure = --prob=blast -b --flux=hlld -mpi -omp
+# Same physics and finest cell size as the AMR run, so the two take the same
+# time step; comparing time per cycle shows what AMR saves (or costs).
+
+<job>
+problem_id = Blast
+
+<time>
+cfl_number  = 0.3
+nlim        = 100       # overridden per benchmark
+tlim        = 1.0e10
+integrator  = vl2
+xorder      = 2
+ncycle_out  = 10
+
+<mesh>
+nx1        = 512
+x1min      = -1.0
+x1max      =  1.0
+ix1_bc     = periodic
+ox1_bc     = periodic
+
+nx2        = 512
+x2min      = -1.0
+x2max      =  1.0
+ix2_bc     = periodic
+ox2_bc     = periodic
+
+nx3        = 512
+x3min      = -1.0
+x3max      =  1.0
+ix3_bc     = periodic
+ox3_bc     = periodic
+
+num_threads    = 1
+refinement     = none
+
+<meshblock>
+nx1        = 64
+nx2        = 64
+nx3        = 64
+
+<hydro>
+gamma           = 1.666666666667
+iso_sound_speed = 0.4082482905
+
+<problem>
+pamb       = 0.1
+prat       = 100.
+radius     = 0.1
+damb       = 1.0
+drat       = 1.0
+ramp       = 0.0
+b0         = 1.0
+angle      = 30
+thr        = 0.3        # unused without AMR

@@ -1,0 +1,53 @@
+# AthenaK 3D MHD blast wave, uniform mesh -- static-mesh equivalent of
+# blast3d_mhd_amr.athinput at its finest resolution (128^3 x 4).
+# Same finest cell size, so the two take the same time step; comparing time
+# per cycle shows what AMR saves (or costs).
+
+<job>
+basename  = Blast
+
+<mesh>
+nghost    = 2
+nx1       = 512
+x1min     = -0.5
+x1max     = 0.5
+ix1_bc    = periodic
+ox1_bc    = periodic
+
+nx2       = 512
+x2min     = -0.5
+x2max     = 0.5
+ix2_bc    = periodic
+ox2_bc    = periodic
+
+nx3       = 512
+x3min     = -0.5
+x3max     = 0.5
+ix3_bc    = periodic
+ox3_bc    = periodic
+
+<meshblock>
+nx1       = 64
+nx2       = 64
+nx3       = 64
+
+<time>
+evolution  = dynamic
+integrator = rk2
+cfl_number = 0.3
+nlim       = 100         # overridden per benchmark
+tlim       = 1.0e10
+ndiag      = 10
+
+<mhd>
+eos         = ideal
+reconstruct = plm
+rsolver     = hlld
+gamma       = 1.6666667
+
+<problem>
+pi_amb        = 0.1
+b_amb         = 1.0
+prat          = 100.
+inner_radius  = 0.1
+outer_radius  = 0.1

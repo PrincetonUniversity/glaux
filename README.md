@@ -91,12 +91,14 @@ linear-wave runs size the domain so that every run has the same cubic cells.
 | `athena-mhd-node`, `athenak-mhd-node` | both, CPU | Weak scaling 1, 2, 4, … ranks up to a full node, 64³ cells/rank. The 1-rank number is single-core speed; the falloff shows memory-bandwidth saturation. |
 | `*-mhd-multinode` | both, CPU | Weak scaling 1, 2, 4, … full nodes (up to `max_nodes`). Shows the interconnect. |
 | `*-mhd-hybrid` | both, CPU | Full node, ranks × OpenMP threads = cores (1×64, 2×32, …), same work per core. |
-| `*-blast-amr` | both, CPU | Blast wave with 3 levels of AMR on a full node. Exercises refinement and load balancing. |
+| `*-blast-amr` | both, CPU | Blast wave on a full node: 128³ root with 3 levels of AMR (exercises refinement and load balancing), then the same problem on a uniform 512³ mesh, the finest AMR resolution. Compare `s_per_cycle`. The uniform step needs roughly 70–100 GB of memory. |
+| `*-ot2d` | both, CPU | 2D Orszag-Tang vortex, 4096² in 64² MeshBlocks, strong scaling on 1, 2, 4 full nodes. |
 | `athena-io-hdf5` | Athena++ | Same run with and without an HDF5 dump every 2 cycles. The wall-time difference is the I/O cost. Only runs if the toolchain sets `ATHENA_HDF5_FLAGS`. |
 | `athenak-gpu-size` | AthenaK, GPU | One GPU, 32³ to 256³ cells. Shows where the GPU saturates. |
 | `athenak-gpu-node` | AthenaK, GPU | Weak scaling 1 to all GPUs on a node, 256³/GPU. |
 | `athenak-gpu-multinode` | AthenaK, GPU | Weak scaling over full GPU nodes. |
-| `athenak-gpu-blast-amr` | AthenaK, GPU | Blast wave with AMR on all GPUs of a node. |
+| `athenak-gpu-blast-amr` | AthenaK, GPU | All GPUs of a node: blast wave with 3 levels of AMR on a 128³ root (32³ MeshBlocks), then uniform 512³ (128³ MeshBlocks). |
+| `athenak-gpu-ot2d` | AthenaK, GPU | 2D Orszag-Tang vortex, 8192² in 512² MeshBlocks, strong scaling on 1, 2, 4 full GPU nodes. |
 
 Each benchmark is one Slurm job, and each sweep point is one `srun` step.
 Steps run in their own subdirectory, so restart and output files don't
@@ -105,7 +107,7 @@ collide.
 Builds (`benchmarks.py: ATHENA_BUILDS / ATHENAK_BUILDS`):
 
 - Athena++ needs one executable per problem, so there are `linwave`,
-  `linwave-hdf5` and `blast`. Each is built in a private copy of the source
+  `linwave-hdf5`, `blast` and `ot`. Each is built in a private copy of the source
   tree, because `configure.py` writes into the tree.
 - AthenaK has `cpu` (MPI + Kokkos Serial), `cpu-omp` (+ OpenMP), `cpu-blast`,
   `gpu` and `gpu-blast`. The blast problem is not built into AthenaK, so it
@@ -175,6 +177,9 @@ timing numbers from unprofiled runs.
   across clusters.
 - `efficiency`: `zcps_per_unit` relative to the first step of the same run.
   This is weak-scaling efficiency for the sweeps.
+- `s_per_cycle`: solver wall time per cycle. Use it to compare an AMR run
+  with its uniform equivalent: both have the same finest cell size, so they
+  take the same time step.
 - `wall_s`: wall time of the whole `srun`, including startup. Use it for the
   I/O benchmark.
 - `commit`: code commit, from the build's `build_info.txt`.

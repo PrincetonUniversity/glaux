@@ -419,13 +419,14 @@ PATTERNS = {
     "zc_cpu": re.compile(r"zone-cycles/cpu_second\s*=\s*" + NUM),
     "zc_omp": re.compile(r"zone-cycles/omp_wsecond\s*=\s*" + NUM),
     "cpu_time": re.compile(r"cpu time used\s*=\s*" + NUM),
+    "omp_time": re.compile(r"omp wtime used\s*=\s*" + NUM),
     "cycle": re.compile(r"time=\S+\s+cycle=(\d+)"),
 }
 
 FIELDS = ["cluster", "machine", "bench", "code", "build", "device", "run",
           "jobid", "step", "nodes", "ranks", "threads", "gpus", "units",
           "cells_per_unit", "cycles", "zcps", "zcps_per_unit", "efficiency",
-          "solver_s", "wall_s", "rc", "profiler", "commit"]
+          "solver_s", "s_per_cycle", "wall_s", "rc", "profiler", "commit"]
 
 
 def parse_step(run_dir, s):
@@ -481,6 +482,10 @@ def collect_rows(run_root, cluster=None, machine=None):
             # Athena++ built with OpenMP reports a wall-clock rate too; prefer
             # it because cpu_second sums CPU time over threads.
             zcps = r.get("zc_omp", r.get("zc_cpu"))
+            # Solver time: Athena++'s OpenMP wall time if present (its "cpu
+            # time used" is CPU time); AthenaK reports wall time.
+            solver = r.get("omp_time", r.get("cpu_time"))
+            spc = solver / r["cycle"] if solver and r.get("cycle") else None
             per = zcps / units if zcps else None
             if per and base is None:
                 base = per
@@ -495,7 +500,8 @@ def collect_rows(run_root, cluster=None, machine=None):
                        zcps="%.4g" % zcps if zcps else "",
                        zcps_per_unit="%.4g" % per if per else "",
                        efficiency="%.3f" % (per / base) if per and base else "",
-                       solver_s="%.2f" % r["cpu_time"] if "cpu_time" in r else "",
+                       solver_s="%.2f" % solver if solver else "",
+                       s_per_cycle="%.4g" % spc if spc else "",
                        wall_s="%.2f" % r["wall"] if "wall" in r else "",
                        rc=r.get("rc", ""), profiler=s.get("profiler", ""),
                        commit=info.get("commit", "")[:12])
@@ -505,7 +511,7 @@ def collect_rows(run_root, cluster=None, machine=None):
 
 def print_table(rows):
     cols = ["step", "nodes", "ranks", "threads", "gpus", "cycles", "zcps",
-            "zcps_per_unit", "efficiency", "wall_s", "rc"]
+            "zcps_per_unit", "efficiency", "s_per_cycle", "wall_s", "rc"]
     key = None
     for r in rows:
         k = (r["machine"], r["bench"], r["run"])

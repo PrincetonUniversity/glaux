@@ -1,0 +1,49 @@
+# AthenaK 2D Orszag-Tang vortex -- strong-scaling benchmark
+# Orszag,S. & Tang,W., J. Fluid Mech., 90, 129 (1998)
+# Fixed 4096^2 mesh in 64^2 MeshBlocks on CPUs; the GPU benchmark overrides
+# this to 8192^2 in 512^2 MeshBlocks.  No outputs: we time the solver.
+
+<job>
+basename  = OrszagTang
+
+<mesh>
+nghost    = 2
+nx1       = 4096
+x1min     = -0.5
+x1max     = 0.5
+ix1_bc    = periodic
+ox1_bc    = periodic
+
+nx2       = 4096
+x2min     = -0.5
+x2max     = 0.5
+ix2_bc    = periodic
+ox2_bc    = periodic
+
+nx3       = 1
+x3min     = -0.5
+x3max     = 0.5
+ix3_bc    = periodic
+ox3_bc    = periodic
+
+<meshblock>
+nx1       = 64
+nx2       = 64
+nx3       = 1
+
+<time>
+evolution  = dynamic
+integrator = rk2
+cfl_number = 0.4
+nlim       = 200         # overridden per benchmark
+tlim       = 1.0e10      # never reached; runs stop on nlim
+ndiag      = 20
+
+<mhd>
+eos         = ideal
+reconstruct = plm
+rsolver     = hlld
+gamma       = 1.666666667
+
+<problem>
+pgen_name   = orszag_tang

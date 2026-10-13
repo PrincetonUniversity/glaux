@@ -19,6 +19,7 @@ ATHENA_BUILDS = {
     "linwave": "--prob=linear_wave -b --flux=hlld -mpi -omp",
     "linwave-hdf5": "--prob=linear_wave -b --flux=hlld -mpi -omp @HDF5@",
     "blast": "--prob=blast -b --flux=hlld -mpi -omp",
+    "ot": "--prob=orszag_tang -b --flux=hlld -mpi -omp",
 }
 
 # AthenaK: (device, extra CMake flags).  The toolchain's
@@ -35,6 +36,9 @@ ATHENAK_BUILDS = {
 CPU_CELLS_PER_RANK = 64      # 64^3 cells per MPI rank
 GPU_CELLS_PER_GPU = 256      # 256^3 cells per GPU
 GPU_BLOCK = 128              # MeshBlock size on GPUs
+
+# Node counts for the 2D Orszag-Tang strong-scaling runs (CPU and GPU).
+OT_NODES = (1, 2, 4)
 
 
 # --------------------------------------------------------------------------
@@ -116,11 +120,11 @@ def define(cluster):
     cores = cluster.cores_per_node
     out = []
 
-    for code, inp, build, omp_build, blast_build in (
+    for code, inp, build, omp_build, blast_build, ot_build in (
             ("athena", "inputs/athena/athinput.linwave3d_mhd",
-             "linwave", "linwave", "blast"),
+             "linwave", "linwave", "blast", "ot"),
             ("athenak", "inputs/athenak/linwave3d_mhd.athinput",
-             "cpu", "cpu-omp", "cpu-blast")):
+             "cpu", "cpu-omp", "cpu-blast", "cpu")):
         n = CPU_CELLS_PER_RANK
 
         # 1. Intra-node weak scaling: 1, 2, 4, ... ranks on one node with a
@@ -165,14 +169,33 @@ def define(cluster):
             "MHD linear wave, full node, MPI ranks x OpenMP threads"))
 
         # 4. AMR blast wave on a full node: refinement + load balancing.
-        blast_inp = ("inputs/athena/athinput.blast3d_mhd_amr" if code == "athena"
-                     else "inputs/athenak/blast3d_mhd_amr.athinput")
+        #    Root 128^3 + 2 levels, then the same problem on a static 512^3
+        #    mesh (the finest AMR resolution) for comparison.
+        if code == "athena":
+            amr_inp = "inputs/athena/athinput.blast3d_mhd_amr"
+            uni_inp = "inputs/athena/athinput.blast3d_mhd_uniform"
+        else:
+            amr_inp = "inputs/athenak/blast3d_mhd_amr.athinput"
+            uni_inp = "inputs/athenak/blast3d_mhd_uniform.athinput"
         out.append(bench(
-            "%s-blast-amr" % code, code, blast_build, "cpu", blast_inp,
-            [step("n%03d" % cores, 1, cores)], 100, "00:30:00",
-            "MHD blast wave with 3-level AMR, full node (strong scaling)"))
+            "%s-blast-amr" % code, code, blast_build, "cpu", amr_inp,
+            [step("amr", 1, cores),
+             step("uniform512", 1, cores, input=uni_inp)],
+            100, "00:45:00",
+            "MHD blast wave, 3-level AMR vs uniform 512^3, full node"))
 
-    # 5. HDF5 I/O (Athena++): identical runs with and without output; the
+        # 5. 2D Orszag-Tang vortex, fixed 4096^2 mesh on 1, 2, 4 full nodes
+        #    (strong scaling).
+        ot_inp = ("inputs/athena/athinput.orszag_tang2d" if code == "athena"
+                  else "inputs/athenak/orszag_tang2d.athinput")
+        out.append(bench(
+            "%s-ot2d" % code, code, ot_build, "cpu", ot_inp,
+            [step("N%02d" % nn, nn, cores) for nn in OT_NODES], 200,
+            "00:30:00",
+            "2D MHD Orszag-Tang 4096^2, strong scaling on %s nodes"
+            % ",".join(map(str, OT_NODES))))
+
+    # 6. HDF5 I/O (Athena++): identical runs with and without output; the
     #    wall-time difference is the I/O cost.  Athena++ can only override
     #    parameters that already exist, so the I/O step uses its own input.
     ov = weak_mesh(cores, CPU_CELLS_PER_RANK)
@@ -192,7 +215,7 @@ def define(cluster):
     if gpus > 0:
         inp = "inputs/athenak/linwave3d_mhd.athinput"
 
-        # 6. Single-GPU problem-size sweep: where does the GPU saturate?
+        # 7. Single-GPU problem-size sweep: where does the GPU saturate?
         steps = []
         for n in (32, 64, 128, 256):
             blk = min(n, GPU_BLOCK)
@@ -203,7 +226,7 @@ def define(cluster):
             "athenak-gpu-size", "athenak", "gpu", "gpu", inp, steps, 200,
             "00:30:00", "MHD linear wave on 1 GPU, 32^3..256^3 cells"))
 
-        # 7. Weak scaling across the GPUs of one node.
+        # 8. Weak scaling across the GPUs of one node.
         nb = (GPU_CELLS_PER_GPU // GPU_BLOCK)**3
         steps = [step("g%02d" % g, 1, g, gpus_per_rank=1,
                       overrides=weak_mesh(g * nb, GPU_BLOCK),
@@ -214,7 +237,7 @@ def define(cluster):
             "00:30:00", "MHD linear wave, weak scaling 1..%d GPUs, %d^3/GPU"
             % (gpus, GPU_CELLS_PER_GPU)))
 
-        # 8. Multi-node GPU weak scaling.
+        # 9. Multi-node GPU weak scaling.
         if cluster.gpu_max_nodes > 1:
             steps = [step("N%02d" % nn, nn, gpus, gpus_per_rank=1,
                           overrides=weak_mesh(nn * gpus * nb, GPU_BLOCK),
@@ -226,14 +249,30 @@ def define(cluster):
                 "MHD linear wave, weak scaling 1..%d full GPU nodes"
                 % cluster.gpu_max_nodes))
 
-        # 9. AMR blast wave on all GPUs of one node.
-        ov = {"mesh/nx1": 256, "mesh/nx2": 256, "mesh/nx3": 256,
-              "meshblock/nx1": 32, "meshblock/nx2": 32, "meshblock/nx3": 32}
+        # 10. AMR blast wave on all GPUs of one node (root 128^3 in 32^3
+        #     MeshBlocks + 2 levels), then a static 512^3 mesh in 128^3
+        #     MeshBlocks: the finest AMR resolution.
+        amr_ov = {"meshblock/nx%d" % i: 32 for i in (1, 2, 3)}
+        uni_ov = {"meshblock/nx%d" % i: 128 for i in (1, 2, 3)}
         out.append(bench(
             "athenak-gpu-blast-amr", "athenak", "gpu-blast", "gpu",
             "inputs/athenak/blast3d_mhd_amr.athinput",
-            [step("g%02d" % gpus, 1, gpus, gpus_per_rank=1, overrides=ov)],
+            [step("amr", 1, gpus, gpus_per_rank=1, overrides=amr_ov),
+             step("uniform512", 1, gpus, gpus_per_rank=1, overrides=uni_ov,
+                  input="inputs/athenak/blast3d_mhd_uniform.athinput")],
             100, "00:30:00",
-            "MHD blast wave with 3-level AMR on %d GPUs" % gpus))
+            "MHD blast wave, 3-level AMR vs uniform 512^3, %d GPUs" % gpus))
+
+        # 11. 2D Orszag-Tang vortex, fixed 8192^2 mesh in 512^2 MeshBlocks on
+        #     1, 2, 4 full GPU nodes (strong scaling).
+        ov = {"mesh/nx1": 8192, "mesh/nx2": 8192,
+              "meshblock/nx1": 512, "meshblock/nx2": 512}
+        out.append(bench(
+            "athenak-gpu-ot2d", "athenak", "gpu", "gpu",
+            "inputs/athenak/orszag_tang2d.athinput",
+            [step("N%02d" % nn, nn, gpus, gpus_per_rank=1, overrides=ov)
+             for nn in OT_NODES], 500, "00:30:00",
+            "2D MHD Orszag-Tang 8192^2, strong scaling on %s GPU nodes"
+            % ",".join(map(str, OT_NODES))))
 
     return out
