@@ -98,14 +98,15 @@ linear-wave runs size the domain so that every run has the same cubic cells.
 | `athena-mhd-node`, `athenak-mhd-node` | both, CPU | Weak scaling 1, 2, 4, … ranks up to a full node, 64³ cells/rank. The 1-rank number is single-core speed; the falloff shows memory-bandwidth saturation. |
 | `*-mhd-multinode` | both, CPU | Weak scaling 1, 2, 4, … full nodes (up to `max_nodes`). Shows the interconnect. |
 | `*-mhd-hybrid` | both, CPU | Full node, ranks × OpenMP threads = cores (1×64, 2×32, …), same work per core. |
-| `*-blast-amr` | both, CPU | Blast wave on a full node: 128³ root with 3 levels of AMR (exercises refinement and load balancing), then the same problem on a uniform 512³ mesh, the finest AMR resolution. Compare `s_per_cycle`. The uniform step needs roughly 70–100 GB of memory. |
+| `athena-blast-amr` | Athena++, CPU | Blast wave on a full node: 128³ root with 3 levels of AMR (exercises refinement and load balancing), then the same problem on a uniform 512³ mesh, the finest AMR resolution. Compare `s_per_cycle`. The uniform step needs roughly 70–100 GB of memory. |
+| `athenak-blast` | AthenaK, CPU | The same blast wave on the uniform 512³ mesh only. AthenaK can only refine on density, which is uniform in this problem (`drat = 1`). Both codes use the same setup: unit cube, radius 0.1, sharp edge, B along x. |
 | `*-ot2d` | both, CPU | 2D Orszag-Tang vortex, 4096² in 64² MeshBlocks, strong scaling on 1, 2, 4 full nodes (up to `max_nodes`). |
 | `*-ot2d-mb32` | both, CPU | 2D Orszag-Tang sized to the node, in 32² MeshBlocks with square cells on the unit square. On the largest node count each rank gets the fewest blocks *k* that make the block grid square; on 4 nodes that is 512² with *k* = 1 for 64 cores/node, 1024² with *k* = 2 for 128, 1536² with *k* = 6 for 96. Strong scaling on 1, 2, 4 nodes (up to `max_nodes`); small and communication-heavy. |
 | `athena-io-hdf5` | Athena++ | Same run with and without an HDF5 dump every 2 cycles. The wall-time difference is the I/O cost. Only runs if the toolchain sets `ATHENA_HDF5_FLAGS`. |
 | `athenak-gpu-size` | AthenaK, GPU | One GPU, 32³ to 256³ cells. Shows where the GPU saturates. |
 | `athenak-gpu-node` | AthenaK, GPU | Weak scaling 1 to all GPUs on a node, 256³/GPU. |
 | `athenak-gpu-multinode` | AthenaK, GPU | Weak scaling over full GPU nodes. |
-| `athenak-gpu-blast-amr` | AthenaK, GPU | All GPUs of a node: blast wave with 3 levels of AMR on a 128³ root (32³ MeshBlocks), then uniform 512³ (128³ MeshBlocks). |
+| `athenak-gpu-blast` | AthenaK, GPU | All GPUs of a node: the blast wave on a uniform 512³ mesh in 128³ MeshBlocks. |
 | `athenak-gpu-ot2d` | AthenaK, GPU | 2D Orszag-Tang vortex, 8192² in 512² MeshBlocks, strong scaling on 1, 2, 4 full GPU nodes (up to the GPU `max_nodes`). |
 
 Each benchmark is one Slurm job, and each sweep point is one `srun` step.
@@ -147,7 +148,7 @@ and takes a time step, without spending hours on benchmarks:
 - Each benchmark contributes its smallest step, one per distinct input file.
   Smallest means fewest nodes, then cores, then GPUs; ties go to the step with
   more threads, so the hybrid builds exercise OpenMP. This includes both the
-  AMR and the uniform step of the blast benchmarks.
+  AMR and the uniform step of `athena-blast-amr`.
 - Every step runs exactly 1 cycle (`time/nlim=1`).
 - All the steps go into one job per device (`verify-cpu`, `verify-gpu`), so
   there are only one or two jobs in the queue. They use `verify_time` and

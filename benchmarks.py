@@ -190,21 +190,26 @@ def define(cluster):
             "00:30:00",
             "MHD linear wave, full node, MPI ranks x OpenMP threads"))
 
-        # 4. AMR blast wave on a full node: refinement + load balancing.
-        #    Root 128^3 + 2 levels, then the same problem on a static 512^3
-        #    mesh (the finest AMR resolution) for comparison.
+        # 4. Blast wave on a full node, the same problem in both codes.
+        #    Athena++: root 128^3 + 2 levels of AMR (refinement + load
+        #    balancing), then a static 512^3 mesh (the finest AMR resolution)
+        #    for comparison.  AthenaK can only refine on density, which is
+        #    uniform here (drat = 1), so it runs the uniform mesh only.
         if code == "athena":
-            amr_inp = "inputs/athena/athinput.blast3d_mhd_amr"
-            uni_inp = "inputs/athena/athinput.blast3d_mhd_uniform"
+            out.append(bench(
+                "athena-blast-amr", code, blast_build, "cpu",
+                "inputs/athena/athinput.blast3d_mhd_amr",
+                [step("amr", 1, cores),
+                 step("uniform512", 1, cores,
+                      input="inputs/athena/athinput.blast3d_mhd_uniform")],
+                100, "00:45:00",
+                "MHD blast wave, 3-level AMR vs uniform 512^3, full node"))
         else:
-            amr_inp = "inputs/athenak/blast3d_mhd_amr.athinput"
-            uni_inp = "inputs/athenak/blast3d_mhd_uniform.athinput"
-        out.append(bench(
-            "%s-blast-amr" % code, code, blast_build, "cpu", amr_inp,
-            [step("amr", 1, cores),
-             step("uniform512", 1, cores, input=uni_inp)],
-            100, "00:45:00",
-            "MHD blast wave, 3-level AMR vs uniform 512^3, full node"))
+            out.append(bench(
+                "athenak-blast", code, blast_build, "cpu",
+                "inputs/athenak/blast3d_mhd_uniform.athinput",
+                [step("uniform512", 1, cores)], 100, "00:45:00",
+                "MHD blast wave, uniform 512^3, full node"))
 
         # 5. 2D Orszag-Tang vortex, fixed 4096^2 mesh on 1, 2, 4 full nodes
         #    (up to max_nodes; strong scaling).
@@ -292,19 +297,15 @@ def define(cluster):
                 "MHD linear wave, weak scaling 1..%d full GPU nodes"
                 % cluster.gpu_max_nodes))
 
-        # 10. AMR blast wave on all GPUs of one node (root 128^3 in 32^3
-        #     MeshBlocks + 2 levels), then a static 512^3 mesh in 128^3
-        #     MeshBlocks: the finest AMR resolution.
-        amr_ov = {"meshblock/nx%d" % i: 32 for i in (1, 2, 3)}
+        # 10. Blast wave on all GPUs of one node: static 512^3 mesh in 128^3
+        #     MeshBlocks (no AMR; see 4).
         uni_ov = {"meshblock/nx%d" % i: 128 for i in (1, 2, 3)}
         out.append(bench(
-            "athenak-gpu-blast-amr", "athenak", "gpu-blast", "gpu",
-            "inputs/athenak/blast3d_mhd_amr.athinput",
-            [step("amr", 1, gpus, gpus_per_rank=1, overrides=amr_ov),
-             step("uniform512", 1, gpus, gpus_per_rank=1, overrides=uni_ov,
-                  input="inputs/athenak/blast3d_mhd_uniform.athinput")],
+            "athenak-gpu-blast", "athenak", "gpu-blast", "gpu",
+            "inputs/athenak/blast3d_mhd_uniform.athinput",
+            [step("uniform512", 1, gpus, gpus_per_rank=1, overrides=uni_ov)],
             100, "00:30:00",
-            "MHD blast wave, 3-level AMR vs uniform 512^3, %d GPUs" % gpus))
+            "MHD blast wave, uniform 512^3, %d GPUs" % gpus))
 
         # 11. 2D Orszag-Tang vortex, fixed 8192^2 mesh in 512^2 MeshBlocks on
         #     1, 2, 4 full GPU nodes (up to gpu max_nodes; strong scaling).

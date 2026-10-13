@@ -17,20 +17,20 @@ ncycle_out  = 10
 
 <mesh>
 nx1        = 128
-x1min      = -1.0
-x1max      =  1.0
+x1min      = -0.5
+x1max      =  0.5
 ix1_bc     = periodic
 ox1_bc     = periodic
 
 nx2        = 128
-x2min      = -1.0
-x2max      =  1.0
+x2min      = -0.5
+x2max      =  0.5
 ix2_bc     = periodic
 ox2_bc     = periodic
 
 nx3        = 128
-x3min      = -1.0
-x3max      =  1.0
+x3min      = -0.5
+x3max      =  0.5
 ix3_bc     = periodic
 ox3_bc     = periodic
 
@@ -56,5 +56,5 @@ damb       = 1.0
 drat       = 1.0
 ramp       = 0.0
 b0         = 1.0
-angle      = 30
+angle      = 0
 thr        = 0.3        # refine where |grad P|/P exceeds this
