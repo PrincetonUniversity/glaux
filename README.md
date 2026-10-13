@@ -57,7 +57,7 @@ cp machines/TEMPLATE.env     machines/della_GCC-13_OpenMPI.env  # edit: modules,
 # 2. Check what will run (add -v for every srun command line)
 ./bench.py list della_GCC-13_OpenMPI
 
-# 3. Submit everything; build jobs go first, and runs wait on them with afterok
+# 3. Build (on this login node) any missing executables, then submit the runs
 ./bench.py submit della_GCC-13_OpenMPI
 ./bench.py submit della_GCC-13_OpenMPI --bench 'athenak-gpu-*'   # or a subset
 
@@ -76,7 +76,8 @@ Useful options:
 | `--device cpu\|gpu` | Only CPU or only GPU benchmarks |
 | `--profiler map\|perf-report\|ddt\|nsys\|vtune` | Wrap steps in a profiler |
 | `--profile-steps last\|all\|n064,...` | Which steps get profiled (default: the last, largest one) |
-| `build --local` | Build in the current shell, e.g. on an interactive node |
+| `--build-mode login\|job` | Override the cluster's `build_mode` (see below) |
+| `build` | Only build, e.g. to check a new toolchain compiles |
 | `--rebuild` | Rebuild even if `BUILD_OK` exists (e.g. after `git submodule update --remote`) |
 
 ## The benchmarks
@@ -110,10 +111,23 @@ Builds (`benchmarks.py: ATHENA_BUILDS / ATHENAK_BUILDS`):
   `gpu` and `gpu-blast`. The blast problem is not built into AthenaK, so it
   needs `-DPROBLEM=fluids/blast`.
 
-Build jobs run on compute nodes, so that `-xHost`, `-march=native` and
-`Kokkos_ARCH_NATIVE` target the CPU you're benchmarking. A build is skipped
-when the toolchain leaves the flags it needs empty, e.g. no GPU benchmarks for
-a toolchain without `ATHENAK_GPU_CMAKE_FLAGS`.
+Where builds happen is set by `build_mode` in the `.cluster` file:
+
+- `login` (default): `bench.py` compiles in the current shell before
+  submitting, logging to `builds/<machine>/<code>-<variant>/build.log`. Use
+  this where compute nodes have no compilers, e.g. Princeton Research
+  Computing clusters. If a build fails, the benchmarks that need it are
+  skipped and the others are still submitted.
+- `job`: each build is a Slurm job on a compute node, and the runs wait on it
+  with `--dependency=afterok`.
+
+With `login`, `-xHost` and `Kokkos_ARCH_NATIVE` target the login node's CPU.
+If the compute nodes differ, name their arch in the env file, e.g.
+`--cflag=-xSAPPHIRERAPIDS` or `-DKokkos_ARCH_SPR=ON`. The GPU arch is always
+explicit (`-DKokkos_ARCH_HOPPER90=ON`, etc.), so login-node GPU builds are fine.
+
+A build is skipped when the toolchain leaves the flags it needs empty, e.g. no
+GPU benchmarks for a toolchain without `ATHENAK_GPU_CMAKE_FLAGS`.
 
 ## Machine files
 

@@ -2,7 +2,7 @@
 """Build, submit and collect Athena++ / AthenaK benchmarks on a Slurm cluster.
 
     ./bench.py list    stellar-ai_Intel-OneAPI_IntelMPI
-    ./bench.py build   stellar-ai_Intel-OneAPI_IntelMPI [--local]
+    ./bench.py build   stellar-ai_Intel-OneAPI_IntelMPI [--build-mode job]
     ./bench.py submit  stellar-ai_Intel-OneAPI_IntelMPI [--bench 'athena-*']
     ./bench.py collect [--cluster stellar-ai]
 
@@ -220,11 +220,23 @@ def build_device(code, build):
     return "cpu" if code == "athena" else benchmarks.ATHENAK_BUILDS[build][0]
 
 
+BUILD_FAILED = "FAILED"
+
+
+def build_mode(machine, args):
+    mode = args.build_mode or machine.cluster.get("build_mode", "login")
+    if mode not in ("login", "job"):
+        sys.exit("build_mode must be 'login' or 'job', not %r" % mode)
+    return mode
+
+
 def ensure_build(machine, code, build, args, submitted):
     """Make sure a build exists or is on its way.
 
-    Returns a Slurm job id to depend on, or None if the build already exists.
-    `submitted` caches build jobs submitted during this invocation.
+    With build_mode "login" (the default) the build runs here, in the current
+    shell; with "job" it is submitted as a Slurm job.  Returns a Slurm job id
+    to depend on, None if the build is ready, or BUILD_FAILED.
+    `submitted` caches results for this invocation.
     """
     dest = machine.build_dir(code, build)
     key = (machine.name, code, build)
@@ -243,16 +255,13 @@ def ensure_build(machine, code, build, args, submitted):
 
     cmd = build_command(machine, code, build)
     os.makedirs(dest, exist_ok=True)
-    if args.local:
-        print("  build %s-%s locally -> %s" % (code, build, dest))
-        if not args.dry_run:
-            subprocess.check_call(cmd)
-        submitted[key] = None
-        return None
-
     cl = machine.cluster
+    ncpu = int(cl.get("build_cpus", "8"))
+    if build_mode(machine, args) == "login":
+        submitted[key] = build_here(code, build, cmd, dest, ncpu, args.dry_run)
+        return submitted[key]
+
     device = build_device(code, build)
-    ncpu = int(cl.get("build_cpus", "16"))
     script = os.path.join(dest, "build.sh")
     with open(script, "w") as f:
         f.write(sbatch_header(cl, "build-%s-%s" % (code, build), 1, 1, ncpu,
@@ -269,6 +278,27 @@ def ensure_build(machine, code, build, args, submitted):
             f.write(jobid + "\n")
     submitted[key] = jobid
     return jobid
+
+
+def build_here(code, build, cmd, dest, ncpu, dry_run):
+    """Build in the current shell (login node), logging to <dest>/build.log."""
+    log = os.path.join(dest, "build.log")
+    print("  build %s-%s here (make -j%d), log: %s" % (code, build, ncpu, log))
+    if dry_run:
+        print("    [dry-run] " + " ".join(shlex.quote(c) for c in cmd))
+        return None
+    env = dict(os.environ, BUILD_JOBS=str(ncpu))
+    start = datetime.datetime.now()
+    with open(log, "w") as f:
+        rc = subprocess.call(cmd, stdout=f, stderr=subprocess.STDOUT, env=env)
+    if rc != 0:
+        with open(log, errors="replace") as f:
+            tail = f.readlines()[-15:]
+        print("    FAILED (rc=%d); last lines of the log:" % rc)
+        sys.stdout.write("".join("      " + line for line in tail))
+        return BUILD_FAILED
+    print("    done in %ds" % (datetime.datetime.now() - start).seconds)
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -510,6 +540,7 @@ def cmd_list(args):
 
 
 def cmd_build(args):
+    failed = False
     for m in machines_for(args.machine):
         print(m.name)
         needed = []
@@ -519,6 +550,9 @@ def cmd_build(args):
         submitted = {}
         for code, build in needed:
             ensure_build(m, code, build, args, submitted)
+        failed |= BUILD_FAILED in submitted.values()
+    if failed:
+        sys.exit(1)
 
 
 def cmd_submit(args):
@@ -529,6 +563,10 @@ def cmd_submit(args):
         for b in select(m, args):
             dep = None if args.no_build else ensure_build(
                 m, b["code"], b["build"], args, submitted)
+            if dep == BUILD_FAILED:
+                print("  %-26s skipped: build %s-%s failed" % (
+                    b["name"], b["code"], b["build"]))
+                continue
             run_dir = os.path.join(m.cluster.run_root, m.name, b["name"], stamp)
             os.makedirs(run_dir, exist_ok=True)
             script = write_job(m, b, args, run_dir)
@@ -589,17 +627,23 @@ def main():
                     help="also print every step's command line")
     sp.set_defaults(func=cmd_list)
 
-    sp = sub.add_parser("build", help="build executables (Slurm job or --local)")
+    def add_build_mode(sp):
+        sp.add_argument("--build-mode", choices=["login", "job"],
+                        help="build in this shell (login, the default) or as "
+                             "Slurm jobs (job); overrides build_mode in the "
+                             ".cluster file")
+
+    sp = sub.add_parser("build", help="build executables")
     add_selection(sp)
-    sp.add_argument("--local", action="store_true",
-                    help="build in this shell instead of a Slurm job")
+    add_build_mode(sp)
     sp.add_argument("--rebuild", action="store_true",
                     help="rebuild even if a build exists")
     sp.set_defaults(func=cmd_build)
 
-    sp = sub.add_parser("submit", help="submit benchmark jobs (builds first if "
-                                       "needed, via job dependencies)")
+    sp = sub.add_parser("submit", help="submit benchmark jobs (building missing "
+                                       "executables first)")
     add_selection(sp)
+    add_build_mode(sp)
     sp.add_argument("--profiler", choices=sorted(PROFILERS), default="none")
     sp.add_argument("--profile-steps", default="last",
                     help="'last' (default), 'all', or comma-separated labels")
@@ -607,9 +651,7 @@ def main():
     sp.add_argument("--rebuild", action="store_true",
                     help="rebuild executables before running")
     sp.add_argument("--no-build", action="store_true",
-                    help="never submit build jobs")
-    sp.add_argument("--local", action="store_true",
-                    help="build missing executables in this shell first")
+                    help="never build; assume executables exist")
     sp.set_defaults(func=cmd_submit)
 
     sp = sub.add_parser("collect", help="parse run logs into results/<cluster>.csv")

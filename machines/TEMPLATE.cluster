@@ -16,10 +16,16 @@ gpu_extra     = --exclusive
 # Extra srun flags for every run step.
 srun_cpu_flags = --cpu-bind=cores
 srun_gpu_flags = --gpus-per-task=1
-# Resources for the build jobs (they run on compute nodes so that
-# -xHost / -march=native / Kokkos_ARCH_NATIVE see the right CPU).
-build_cpus    = 16
-build_time    = 00:45:00
+# Where to compile:
+#   login -- in the shell running bench.py (default; e.g. Princeton RC
+#            clusters, whose compute nodes have no compilers)
+#   job   -- as Slurm jobs on compute nodes (runs depend on them)
+# Override per invocation with --build-mode.  With "login", -xHost and
+# Kokkos_ARCH_NATIVE target the login node's CPU: name the compute nodes'
+# arch explicitly in the .env files if the two differ.
+build_mode    = login
+build_cpus    = 8          # parallel make jobs (keep modest on login nodes)
+build_time    = 00:45:00   # time limit for build jobs (build_mode = job)
 
 [cpu]
 cores_per_node = 64        # physical cores per node
