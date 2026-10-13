@@ -99,6 +99,7 @@ linear-wave runs size the domain so that every run has the same cubic cells.
 | `*-mhd-hybrid` | both, CPU | Full node, ranks × OpenMP threads = cores (1×64, 2×32, …), same work per core. |
 | `*-blast-amr` | both, CPU | Blast wave on a full node: 128³ root with 3 levels of AMR (exercises refinement and load balancing), then the same problem on a uniform 512³ mesh, the finest AMR resolution. Compare `s_per_cycle`. The uniform step needs roughly 70–100 GB of memory. |
 | `*-ot2d` | both, CPU | 2D Orszag-Tang vortex, 4096² in 64² MeshBlocks, strong scaling on 1, 2, 4 full nodes. |
+| `*-ot2d-mb32` | both, CPU | 2D Orszag-Tang sized to the node, in 32² MeshBlocks with square cells on the unit square. On 4 nodes each rank gets the fewest blocks *k* that make the block grid square: 512² with *k* = 1 for 64 cores/node, 1024² with *k* = 2 for 128, 1536² with *k* = 6 for 96. Strong scaling on 1, 2, 4 nodes; small and communication-heavy. |
 | `athena-io-hdf5` | Athena++ | Same run with and without an HDF5 dump every 2 cycles. The wall-time difference is the I/O cost. Only runs if the toolchain sets `ATHENA_HDF5_FLAGS`. |
 | `athenak-gpu-size` | AthenaK, GPU | One GPU, 32³ to 256³ cells. Shows where the GPU saturates. |
 | `athenak-gpu-node` | AthenaK, GPU | Weak scaling 1 to all GPUs on a node, 256³/GPU. |

@@ -39,6 +39,9 @@ GPU_BLOCK = 128              # MeshBlock size on GPUs
 
 # Node counts for the 2D Orszag-Tang strong-scaling runs (CPU and GPU).
 OT_NODES = (1, 2, 4)
+# Node-scaled CPU Orszag-Tang: OT_BLOCK^2 MeshBlocks, as few per rank as
+# possible (on the largest node count) while keeping square cells.
+OT_BLOCK = 32
 
 
 # --------------------------------------------------------------------------
@@ -69,6 +72,19 @@ def factor3(n):
             if best is None or score < best[0]:
                 best = (score, dims)
     return best[1]
+
+
+def squarefree_part(n):
+    """Smallest k such that k*n is a perfect square."""
+    k, p = 1, 2
+    while p * p <= n:
+        while n % (p * p) == 0:
+            n //= p * p
+        if n % p == 0:
+            k *= p
+            n //= p
+        p += 1
+    return k * n
 
 
 def weak_mesh(nblocks, block):
@@ -194,6 +210,26 @@ def define(cluster):
             "00:30:00",
             "2D MHD Orszag-Tang 4096^2, strong scaling on %s nodes"
             % ",".join(map(str, OT_NODES))))
+
+        # 5b. 2D Orszag-Tang sized to the node, in 32^2 MeshBlocks.  The
+        #     problem needs the periodic unit square, so square cells need a
+        #     square grid of blocks: on 4 nodes each rank gets the fewest
+        #     blocks k that make 4*cores*k a perfect square (k = 1 for 64
+        #     cores/node, 2 for 128, 6 for 96).  A small, communication-heavy
+        #     strong-scaling test.
+        ranks = max(OT_NODES) * cores
+        k = squarefree_part(ranks)
+        side = int(round((ranks * k)**0.5)) * OT_BLOCK
+        ov = {"mesh/nx1": side, "mesh/nx2": side,
+              "meshblock/nx1": OT_BLOCK, "meshblock/nx2": OT_BLOCK}
+        out.append(bench(
+            "%s-ot2d-mb%d" % (code, OT_BLOCK), code, ot_build, "cpu", ot_inp,
+            [step("N%02d" % nn, nn, cores, overrides=ov) for nn in OT_NODES],
+            1000, "00:30:00",
+            "2D MHD Orszag-Tang %d^2 (%d^2 MeshBlocks, %d per rank on %d "
+            "nodes), strong scaling on %s nodes"
+            % (side, OT_BLOCK, k, max(OT_NODES),
+               ",".join(map(str, OT_NODES)))))
 
     # 6. HDF5 I/O (Athena++): identical runs with and without output; the
     #    wall-time difference is the I/O cost.  Athena++ can only override
