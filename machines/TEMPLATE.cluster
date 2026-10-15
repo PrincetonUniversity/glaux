@@ -44,5 +44,5 @@ max_nodes      = 2         # largest multi-node GPU run to submit
 [paths]
 # Where builds and run directories go (default: inside this repo).  Point
 # run_root at a scratch filesystem; $USER and ~ are expanded.
-# build_root = /scratch/gpfs/$USER/prof_test/builds
-# run_root   = /scratch/gpfs/$USER/prof_test/runs
+# build_root = /scratch/gpfs/$USER/glaux/builds
+# run_root   = /scratch/gpfs/$USER/glaux/runs

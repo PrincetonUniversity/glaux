@@ -1,4 +1,4 @@
-# prof_test: HPC cluster performance gauges with Athena++ and AthenaK
+# glaux: HPC cluster performance gauges with Athena++ and AthenaK
 
 A small, repeatable benchmark suite for sizing up a new cluster, and for
 comparing compiler/MPI toolchains on it. It builds
@@ -11,7 +11,7 @@ GPU runs use one rank per GPU, so their per-rank rate is the per-GPU rate.
 ## Layout
 
 ```
-prof_test/
+glaux/
 ├── bench.py                 # driver: list / build / submit / collect
 ├── benchmarks.py            # what to build and run (edit this to change the suite)
 ├── codes/
@@ -49,7 +49,7 @@ first `_`.
 ## Quick start on a new cluster
 
 ```bash
-git clone --recursive <this repo> prof_test && cd prof_test
+git clone --recursive <this repo> glaux && cd glaux
 
 # 1. Describe the cluster and at least one toolchain
 cp machines/TEMPLATE.cluster machines/della.cluster          # edit: account, cores, GPUs
