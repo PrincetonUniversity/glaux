@@ -8,6 +8,10 @@ runs fixed-work MHD problems on CPUs and GPUs, and reports
 **zone-cycles per second** (total, per MPI rank, and scaling efficiency).
 GPU runs use one rank per GPU, so their per-rank rate is the per-GPU rate.
 
+The name: *glaux* (γλαύξ) is Greek for the little owl, *Athene noctua*,
+the companion and symbol of Athena. The suite keeps a close watch on how
+Athena's codes perform.
+
 ## Layout
 
 ```
