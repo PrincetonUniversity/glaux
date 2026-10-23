@@ -400,10 +400,12 @@ def smallest_steps(b):
     """The smallest step for each distinct input file of a benchmark.
 
     Smallest = fewest nodes, then cores, then GPUs; ties go to the step with
-    fewest ranks (most threads), so hybrid runs exercise OpenMP.
+    fewest ranks (most threads), so hybrid runs exercise OpenMP.  A step's
+    `verify` fields replace its own here.
     """
     best = {}
     for s in b["steps"]:
+        s = dict(s, **(s.get("verify") or {}))
         inp = s["input"] or b["input"]
         size = (s["nodes"], s["ranks_per_node"] * s["threads"],
                 s["ranks_per_node"] * s["gpus_per_rank"], s["ranks_per_node"])

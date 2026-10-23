@@ -123,18 +123,19 @@ def cpu_weak_mesh(code, ranks):
 
 
 def step(label, nodes, ranks_per_node, threads=1, gpus_per_rank=0,
-         overrides=None, cells_per_rank=None, input=None):
+         overrides=None, cells_per_rank=None, input=None, verify=None):
     """One srun call.
 
     `overrides` are input parameters ("block/name": value) set on the command
     line; they must already exist in the input file.  `cells_per_rank` is
     cells per MPI rank (one rank per GPU on GPUs).  `input` replaces the benchmark's input
-    file for this step only.
+    file for this step only.  `verify` replaces fields of this step in
+    verification runs (e.g. a smaller mesh on fewer nodes).
     """
     return dict(label=label, nodes=nodes, ranks_per_node=ranks_per_node,
                 threads=threads, gpus_per_rank=gpus_per_rank,
                 overrides=overrides or {}, cells_per_rank=cells_per_rank,
-                input=input)
+                input=input, verify=verify)
 
 
 def bench(name, code, build, device, input, steps, nlim, time, desc):
@@ -216,7 +217,11 @@ def define(cluster):
                 "inputs/athena/athinput.blast3d_mhd_amr",
                 [step("amr", 1, cores),
                  step("uniform1024", cluster.max_nodes, cores,
-                      input="inputs/athena/athinput.blast3d_mhd_uniform")],
+                      input="inputs/athena/athinput.blast3d_mhd_uniform",
+                      # 1024^3 needs several nodes' memory; verify the
+                      # input on one node at 256^3.
+                      verify=dict(label="uniform256", nodes=1, overrides={
+                          "mesh/nx%d" % i: 256 for i in (1, 2, 3)}))],
                 100, "00:45:00",
                 "MHD blast wave, 3-level AMR on 1 node vs uniform 1024^3 on "
                 "%d nodes" % cluster.max_nodes))
