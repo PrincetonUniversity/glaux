@@ -52,10 +52,12 @@ class Cluster:
         if not os.path.exists(path):
             sys.exit("Missing cluster file %s (copy machines/TEMPLATE.cluster)"
                      % path)
+        # An untracked <cluster>.cluster.local overrides any key per user.
         cfg = configparser.ConfigParser(inline_comment_prefixes=("#",))
-        cfg.read(path)
+        cfg.read([path, path + ".local"])
         self.name = name
-        self.slurm = dict(cfg["slurm"]) if cfg.has_section("slurm") else {}
+        self.slurm = ({k: os.path.expandvars(v) for k, v in cfg["slurm"].items()}
+                      if cfg.has_section("slurm") else {})
         self.cores_per_node = cfg.getint("cpu", "cores_per_node")
         self.max_nodes = cfg.getint("cpu", "max_nodes", fallback=1)
         self.gpus_per_node = cfg.getint("gpu", "gpus_per_node", fallback=0)

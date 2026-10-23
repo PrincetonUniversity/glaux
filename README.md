@@ -174,6 +174,22 @@ shared by every toolchain on that cluster: account, partitions, extra
 multi-node run to submit, and optionally `[paths] run_root = /scratch/...` to
 keep runs off your home filesystem. See `TEMPLATE.cluster`.
 
+Settings that differ per user go in an untracked
+`machines/<cluster>.cluster.local` (gitignored) with the same INI sections;
+any key there overrides the tracked file, e.g.
+
+```ini
+[slurm]
+account   = mygroup
+mail_user = me@princeton.edu
+
+[paths]
+run_root = /scratch/gpfs/$USER/glaux/runs
+```
+
+Environment variables in `[slurm]` values are expanded, so a shared file can
+say `mail_user = $USER@princeton.edu`.
+
 **`machines/<cluster>_<Compiler>_<MPI>.env`** (bash) is sourced at the start
 of every build and run job. It loads modules and sets:
 

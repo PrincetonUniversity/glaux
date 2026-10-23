@@ -3,9 +3,13 @@
 # Every machines/<cluster>_*.env file shares these settings.
 #
 # Copy to machines/<cluster>.cluster and fill in.
+#
+# Per-user settings (account, mail_user, paths, ...) go in an untracked
+# machines/<cluster>.cluster.local with the same sections; its keys override
+# this file's.  $VARS in [slurm] values are expanded (e.g. $USER@princeton.edu).
 
 [slurm]
-account       =
+account       = <slurm-account/group>  # not username
 mail_user     =
 # Leave a partition empty to use the cluster default.
 cpu_partition =
