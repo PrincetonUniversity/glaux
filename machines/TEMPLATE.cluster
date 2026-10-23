@@ -33,6 +33,9 @@ build_time    = 00:45:00   # time limit for build jobs (build_mode = job)
 # Verification jobs (submit --verify): time limit and extra #SBATCH lines,
 # e.g. a test/debug QOS for fast turnaround (separate with ';').
 verify_time   = 00:30:00
+# Per-step limit within a verification job, so one hung step fails on
+# its own instead of using up the whole job.
+verify_step_time = 00:05:00
 verify_extra  =
 
 [cpu]
