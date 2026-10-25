@@ -28,6 +28,8 @@ import benchmarks
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 MACHINES = os.path.join(REPO, "machines")
+# Per-user settings (account, mail_user, paths); the first that exists wins.
+USER_CONFIGS = (os.path.join(REPO, "user.ini"), "~/.config/glaux/user.ini")
 
 # Profilers.  "outer" wraps the whole srun command (Linaro Forge tools);
 # "inner" sits between srun and the executable (one instance per rank).
@@ -46,25 +48,56 @@ PROFILERS = {
 # --------------------------------------------------------------------------
 # Machines
 # --------------------------------------------------------------------------
+def read_ini(path):
+    cfg = configparser.ConfigParser(inline_comment_prefixes=("#",))
+    cfg.read(path)
+    return cfg
+
+
+_warned = set()
+
+
+def user_config():
+    """The per-user settings file: the first of USER_CONFIGS that exists, or
+    None.  Warns (once) if more than one exists."""
+    found = [p for p in map(os.path.expanduser, USER_CONFIGS)
+             if os.path.exists(p)]
+    if len(found) > 1 and tuple(found) not in _warned:
+        _warned.add(tuple(found))
+        print("WARNING: using %s; ignoring %s" % (found[0], ", ".join(found[1:])),
+              file=sys.stderr)
+    return found[0] if found else None
+
+
 class Cluster:
     def __init__(self, name):
         path = os.path.join(MACHINES, name + ".cluster")
         if not os.path.exists(path):
             sys.exit("Missing cluster file %s (copy machines/TEMPLATE.cluster)"
                      % path)
-        # An untracked <cluster>.cluster.local overrides any key per user.
-        cfg = configparser.ConfigParser(inline_comment_prefixes=("#",))
-        cfg.read([path, path + ".local"])
+        cfg = read_ini(path)
         self.name = name
-        self.slurm = ({k: os.path.expandvars(v) for k, v in cfg["slurm"].items()}
-                      if cfg.has_section("slurm") else {})
+        slurm = dict(cfg["slurm"]) if cfg.has_section("slurm") else {}
+        paths = dict(cfg["paths"]) if cfg.has_section("paths") else {}
+        # Where each setting came from, for `list`.
+        self.source = dict.fromkeys(list(slurm) + list(paths), path)
+        # The user file's [slurm] and [paths] apply to every cluster;
+        # [<cluster> slurm] and [<cluster> paths] to this one only.
+        user = user_config()
+        if user:
+            ucfg = read_ini(user)
+            for section, into in (("slurm", slurm), ("paths", paths)):
+                for sec in (section, "%s %s" % (name, section)):
+                    if ucfg.has_section(sec):
+                        into.update(ucfg[sec])
+                        self.source.update(dict.fromkeys(ucfg[sec], user))
+        self.slurm = {k: os.path.expandvars(v) for k, v in slurm.items()}
         self.cores_per_node = cfg.getint("cpu", "cores_per_node")
         self.max_nodes = cfg.getint("cpu", "max_nodes", fallback=1)
         self.gpus_per_node = cfg.getint("gpu", "gpus_per_node", fallback=0)
         self.gpu_cores_per_node = cfg.getint("gpu", "cores_per_node",
                                              fallback=self.cores_per_node)
         self.gpu_max_nodes = cfg.getint("gpu", "max_nodes", fallback=1)
-        paths = dict(cfg["paths"]) if cfg.has_section("paths") else {}
         self.build_root = expand(paths.get("build_root") or
                                  os.path.join(REPO, "builds"))
         self.run_root = expand(paths.get("run_root") or
@@ -72,6 +105,17 @@ class Cluster:
 
     def get(self, key, default=""):
         return self.slurm.get(key, default) or default
+
+    def describe(self, key, value):
+        """'value (source file)' for `list`."""
+        src = self.source.get(key)
+        if not src:
+            src = "default"
+        elif src.startswith(REPO + os.sep):
+            src = os.path.relpath(src, REPO)
+        else:
+            src = src.replace(os.path.expanduser("~"), "~", 1)
+        return "%s (%s)" % (value or "-", src)
 
 
 class Machine:
@@ -752,6 +796,10 @@ def cmd_list(args):
         cl = m.cluster
         print("%s  (cluster %s: %d cores/node, %d GPUs/node)" % (
             m.name, cl.name, cl.cores_per_node, cl.gpus_per_node))
+        for key in ("account", "mail_user"):
+            print("  %-10s %s" % (key, cl.describe(key, cl.get(key))))
+        for key in ("build_root", "run_root"):
+            print("  %-10s %s" % (key, cl.describe(key, getattr(cl, key))))
         for b in m.benchmarks():
             ok = m.can_build(b["code"], b["build"])
             print("  %-26s %-4s %-18s %s" % (

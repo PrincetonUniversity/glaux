@@ -4,13 +4,11 @@
 #
 # Copy to machines/<cluster>.cluster and fill in.
 #
-# Per-user settings (account, mail_user, paths, ...) go in an untracked
-# machines/<cluster>.cluster.local with the same sections; its keys override
-# this file's.  $VARS in [slurm] values are expanded (e.g. $USER@princeton.edu).
+# This file holds facts about the cluster and is committed.  Per-user
+# settings (Slurm account, mail_user, run_root, ...) go in user.ini instead:
+# see user.ini.example.  $VARS in [slurm] values are expanded.
 
 [slurm]
-account       = <slurm-account/group>  # not username
-mail_user     =
 # Leave a partition empty to use the cluster default.
 cpu_partition =
 gpu_partition =

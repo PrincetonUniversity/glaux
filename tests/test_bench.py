@@ -4,6 +4,8 @@
 """
 
 import csv
+import glob
+import io
 import json
 import os
 import re
@@ -11,6 +13,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
@@ -247,6 +250,63 @@ class TestRates(unittest.TestCase):
                                 zcps={"t01": 6.4e8, "t02": 6.4e8})
         self.assertEqual([(r["zcps_per_rank"], r["efficiency"]) for r in rows],
                          [("1e+07", "1.000"), ("2e+07", "1.000")])
+
+
+CLUSTER_FILE = """\
+[slurm]
+cpu_partition = cpu
+mail_user     =
+[cpu]
+cores_per_node = 112
+"""
+
+
+class TestUserConfig(unittest.TestCase):
+
+    def cluster(self, user_files):
+        """Cluster "c" read with these {path: text} user files (paths relative
+        to a temporary directory, in USER_CONFIGS order)."""
+        with tempfile.TemporaryDirectory() as d:
+            os.mkdir(os.path.join(d, "machines"))
+            with open(os.path.join(d, "machines", "c.cluster"), "w") as f:
+                f.write(CLUSTER_FILE)
+            for rel, text in user_files.items():
+                with open(os.path.join(d, rel), "w") as f:
+                    f.write(text)
+            configs = tuple(os.path.join(d, p) for p in ("repo.ini", "home.ini"))
+            with mock.patch.object(bench, "MACHINES", os.path.join(d, "machines")), \
+                    mock.patch.object(bench, "USER_CONFIGS", configs):
+                return bench.Cluster("c")
+
+    def test_cluster_specific_sections_override_shared_ones(self):
+        cl = self.cluster({"repo.ini": "[slurm]\naccount = a\nmail_user = m\n"
+                                       "[c slurm]\naccount = b\n"
+                                       "[other slurm]\naccount = x\n"
+                                       "[paths]\nrun_root = /r\n"})
+        self.assertEqual((cl.get("account"), cl.get("mail_user"),
+                          cl.get("cpu_partition"), cl.run_root),
+                         ("b", "m", "cpu", "/r"))
+        self.assertTrue(cl.source["account"].endswith("repo.ini"))
+        self.assertTrue(cl.source["cpu_partition"].endswith("c.cluster"))
+
+    def test_first_user_file_wins_with_a_warning(self):
+        stderr = io.StringIO()
+        with mock.patch("sys.stderr", stderr):
+            cl = self.cluster({"repo.ini": "[slurm]\naccount = repo\n",
+                               "home.ini": "[slurm]\naccount = home\n"})
+        self.assertEqual(cl.get("account"), "repo")
+        self.assertIn("WARNING", stderr.getvalue())
+
+    def test_home_file_is_used_alone(self):
+        cl = self.cluster({"home.ini": "[slurm]\naccount = home\n"})
+        self.assertEqual(cl.get("account"), "home")
+
+    def test_committed_cluster_files_hold_no_personal_settings(self):
+        for path in glob.glob(os.path.join(REPO, "machines", "*.cluster")):
+            cfg = bench.read_ini(path)
+            for key in ("account", "mail_user"):
+                with self.subTest(file=os.path.basename(path), key=key):
+                    self.assertFalse(cfg.has_option("slurm", key))
 
 
 def row(machine, run, step, zcps):

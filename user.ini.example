@@ -1,0 +1,26 @@
+# Per-user settings for bench.py (INI format).  Copy to one of
+#
+#   user.ini                    in this repo (gitignored), or
+#   ~/.config/glaux/user.ini    survives a fresh clone
+#
+# If both exist, the repo's user.ini is used and bench.py warns.  Keys here
+# override machines/<cluster>.cluster.  `./bench.py list <machine>` shows the
+# account, mail_user and paths in effect and which file each came from.
+# $VARS in [slurm] values are expanded; $USER and ~ in [paths].
+
+# For every cluster.
+[slurm]
+mail_user = you@example.edu
+
+[paths]
+# run_root   = /scratch/gpfs/$USER/glaux/runs
+# build_root = /scratch/gpfs/$USER/glaux/builds
+
+# For one cluster: "[<cluster> slurm]" and "[<cluster> paths]".  Any [slurm]
+# key of the .cluster file can be set, e.g. a debug QOS for --verify jobs.
+[della slurm]
+account      = <slurm-account>
+# verify_extra = --qos=test
+
+[della paths]
+# run_root = /scratch/gpfs/$USER/glaux/runs

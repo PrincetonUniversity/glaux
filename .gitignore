@@ -5,5 +5,5 @@ __pycache__/
 *.pyc
 .DS_Store
 
-# Per-user overrides of machines/<cluster>.cluster
-*.cluster.local
+# Per-user settings (see user.ini.example)
+/user.ini

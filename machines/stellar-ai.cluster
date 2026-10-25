@@ -5,8 +5,6 @@
 # TODO: verify every value marked "verify" against the cluster documentation.
 
 [slurm]
-account       = cses
-mail_user     = $USER@princeton.edu
 # Leave a partition empty to use the cluster default.
 cpu_partition =
 gpu_partition =

@@ -1,12 +1,8 @@
 # Cluster description for bench.py (INI format, read by Python).
 # One file per cluster: machines/<cluster>.cluster
 # Every machines/<cluster>_*.env file shares these settings.
-#
-# Copy to machines/<cluster>.cluster and fill in.
 
 [slurm]
-account       = jmstone
-mail_user     = msbc@astro.princeton.edu
 # Leave a partition empty to use the cluster default.
 cpu_partition =
 gpu_partition =

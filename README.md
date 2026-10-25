@@ -22,7 +22,7 @@ glaux/
 │   ├── athena/              # submodule, tracks main
 │   └── athenak/             # submodule, tracks main (contains kokkos submodule)
 ├── machines/
-│   ├── <cluster>.cluster                # Slurm account/partitions, cores & GPUs per node
+│   ├── <cluster>.cluster                # partitions, cores & GPUs per node
 │   ├── <cluster>_<Compiler>_<MPI>.env   # one toolchain: module loads + build flags
 │   ├── TEMPLATE.cluster
 │   └── TEMPLATE.env                     # documents every variable
@@ -32,8 +32,8 @@ glaux/
 ├── scripts/
 │   ├── build_athena.sh      # configure + make one Athena++ variant
 │   └── build_athenak.sh     # cmake + build one AthenaK variant
-├── examples/                # the original hand-written job and env files
 ├── tests/                   # python3 -m unittest discover tests (no cluster needed)
+├── user.ini.example         # per-user settings: copy to user.ini (git-ignored)
 ├── results/<cluster>.csv    # collected numbers (committed)
 ├── builds/                  # executables, one per toolchain x variant (git-ignored)
 └── runs/                    # job scripts, logs, profiles (git-ignored)
@@ -55,8 +55,9 @@ first `_`.
 ```bash
 git clone --recursive <this repo> glaux && cd glaux
 
-# 1. Describe the cluster and at least one toolchain
-cp machines/TEMPLATE.cluster machines/della.cluster          # edit: account, cores, GPUs
+# 1. Your settings (once), then the cluster and at least one toolchain
+cp user.ini.example user.ini                                 # edit: account, mail_user
+cp machines/TEMPLATE.cluster machines/della.cluster          # edit: cores, GPUs
 cp machines/TEMPLATE.env     machines/della_GCC-13_OpenMPI.env  # edit: modules, flags
 
 # 2. Check what will run (add -v for every srun command line)
@@ -168,27 +169,37 @@ unless everything passed. Plain `collect` ignores verification runs.
 
 ## Machine files
 
-**`machines/<cluster>.cluster`** (INI) holds the Slurm and hardware settings
-shared by every toolchain on that cluster: account, partitions, extra
-`#SBATCH` lines, `srun` binding flags, cores and GPUs per node, the largest
-multi-node run to submit, and optionally `[paths] run_root = /scratch/...` to
-keep runs off your home filesystem. See `TEMPLATE.cluster`.
+**`machines/<cluster>.cluster`** (INI, committed) holds the Slurm and
+hardware settings shared by every toolchain on that cluster: partitions, extra
+`#SBATCH` lines, `srun` binding flags, cores and GPUs per node, and the largest
+multi-node run to submit. See `TEMPLATE.cluster`. It holds nothing personal.
 
-Settings that differ per user go in an untracked
-`machines/<cluster>.cluster.local` (gitignored) with the same INI sections;
-any key there overrides the tracked file, e.g.
+**`user.ini`** (INI, never committed) holds your own settings: Slurm account,
+`mail_user`, and where runs and builds go. `bench.py` reads the first of
+
+1. `user.ini` in the repo (git-ignored), and
+2. `~/.config/glaux/user.ini`,
+
+and warns if both exist. `[slurm]` and `[paths]` apply to every cluster;
+`[<cluster> slurm]` and `[<cluster> paths]` to one, and win over the shared
+sections. Any key there overrides the `.cluster` file:
 
 ```ini
 [slurm]
-account   = mygroup
 mail_user = me@princeton.edu
 
-[paths]
+[della slurm]
+account      = mygroup
+verify_extra = --qos=test
+
+[della paths]
 run_root = /scratch/gpfs/$USER/glaux/runs
 ```
 
-Environment variables in `[slurm]` values are expanded, so a shared file can
-say `mail_user = $USER@princeton.edu`.
+`./bench.py list <machine>` prints the account, `mail_user`, `build_root` and
+`run_root` in effect and the file each came from. Without `mail_user`, jobs
+send no mail; without `account`, Slurm uses your default account. A test
+fails if a committed `.cluster` file sets `account` or `mail_user`.
 
 **`machines/<cluster>_<Compiler>_<MPI>.env`** (bash) is sourced at the start
 of every build and run job. It loads modules and sets:
