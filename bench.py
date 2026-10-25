@@ -254,6 +254,16 @@ echo "CPU       $(cpu_info)"
 nvidia-smi -L 2>/dev/null | grep '^GPU' | sed 's/ (UUID.*//; s/^/GPU       /'
 echo "Modules   $(module -t list 2>&1 | grep -v ':$' | xargs)"
 echo "Started   $(date)"
+# check_cores <cores_per_node> <cluster>: full-node steps use the cluster
+# file's core count, so warn if this node has a different number.
+check_cores() {
+  local n
+  n=$(( $(lscpu | sed -n 's/^Socket(s): *//p') *
+        $(lscpu | sed -n 's/^Core(s) per socket: *//p') ))
+  if [[ $n -ne $1 ]]; then
+    echo "WARNING   node has $n physical cores, machines/$2.cluster says $1"
+  fi
+}
 '''
 
 
@@ -486,6 +496,8 @@ def write_job(machine, entries, run_dir, job_name, device, time, desc,
              "set -u",
              "echo %s" % shlex.quote("%s  (%s)" % (desc, machine.name)),
              JOB_BANNER,
+             "check_cores %d %s" % (cl.gpu_cores_per_node if gpu
+                                    else cl.cores_per_node, cl.name),
              "echo",
              "echo 'Builds (details in build_info.*.txt)'"]
     builds = []
@@ -805,6 +817,59 @@ def cmd_list(args):
         print()
 
 
+def node_shapes(sinfo_text):
+    """{(physical cores, GPUs): node count} from `sinfo -h -N -o '%N|%z|%G'`
+    (%z is sockets:cores:threads; %G is e.g. gpu:h100:4(S:0-1))."""
+    nodes = {}
+    for line in sinfo_text.splitlines():
+        fields = line.strip().split("|")
+        if len(fields) != 3:
+            continue
+        name, sct, gres = fields
+        sockets, cores = sct.split(":")[:2]
+        gpus = sum(int(n) for n in re.findall(r"gpu(?::[^:,(]+)?:(\d+)", gres))
+        nodes[name] = (int(sockets) * int(cores), gpus)
+    shapes = {}
+    for shape in nodes.values():
+        shapes[shape] = shapes.get(shape, 0) + 1
+    return shapes
+
+
+def cmd_probe(args):
+    """Compare each cluster file's node sizes with what Slurm reports."""
+    names = args.cluster or [
+        os.path.basename(p)[:-len(".cluster")]
+        for p in sorted(glob.glob(os.path.join(MACHINES, "*.cluster")))
+        if not p.endswith("TEMPLATE.cluster")]
+    for name in names:
+        cl = Cluster(name)
+        print(cl.name)
+        for device, cores, gpus in (
+                ("cpu", cl.cores_per_node, 0),
+                ("gpu", cl.gpu_cores_per_node, cl.gpus_per_node)):
+            if device == "gpu" and not gpus:
+                continue
+            part = cl.get("%s_partition" % device)
+            cmd = ["sinfo", "-h", "-N", "-o", "%N|%z|%G"]
+            if part:
+                cmd += ["-p", part]
+            try:
+                text = subprocess.check_output(cmd, universal_newlines=True)
+            except (OSError, subprocess.CalledProcessError) as e:
+                sys.exit("  %s failed: %s (run probe on the cluster)"
+                         % (" ".join(cmd), e))
+            shapes = node_shapes(text)
+            if device == "gpu":
+                shapes = {s: n for s, n in shapes.items() if s[1]}
+            print("  %s partition %s: config says %d cores%s" % (
+                device, part or "(default)", cores,
+                ", %d GPUs" % gpus if gpus else ""))
+            for (c, g), n in sorted(shapes.items(), key=lambda x: -x[1]):
+                ok = c == cores and (device == "cpu" or g == gpus)
+                print("    %4d nodes: %3d cores, %d GPUs  %s" % (
+                    n, c, g, "ok" if ok else "<-- differs"))
+
+
 def cmd_build(args):
     failed = False
     for m in machines_for(args.machine):
@@ -949,6 +1014,13 @@ def main():
     sp.add_argument("-v", "--verbose", action="store_true",
                     help="also print every step's command line")
     sp.set_defaults(func=cmd_list)
+
+    sp = sub.add_parser("probe", help="compare the .cluster files' cores and "
+                                      "GPUs per node with sinfo (run on the "
+                                      "cluster)")
+    sp.add_argument("cluster", nargs="*",
+                    help="cluster names (default: all in machines/)")
+    sp.set_defaults(func=cmd_probe)
 
     def add_build_mode(sp):
         sp.add_argument("--build-mode", choices=["login", "job"],

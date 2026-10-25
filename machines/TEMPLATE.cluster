@@ -36,6 +36,8 @@ verify_time   = 00:15:00
 verify_step_time = 00:03:00
 verify_extra  =
 
+# Full-node steps use every core and GPU listed here; check the numbers
+# with `./bench.py probe <cluster>` on the cluster.
 [cpu]
 cores_per_node = 64        # physical cores per node
 max_nodes      = 4         # largest multi-node CPU run to submit

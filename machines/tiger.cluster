@@ -30,14 +30,15 @@ verify_time   = 00:15:00
 verify_step_time = 00:03:00
 verify_extra  =
 
+# Check node sizes with `./bench.py probe tiger` on the cluster.
 [cpu]
-cores_per_node = 64        # physical cores per node
+cores_per_node = 112       # physical cores per node (2 x 56)
 max_nodes      = 4         # largest multi-node CPU run to submit
 
 [gpu]
 # Set gpus_per_node = 0 for a cluster without GPUs.
-gpus_per_node  = 4
-cores_per_node = 64        # cores on a GPU node
+gpus_per_node  = 4         # unconfirmed: run probe
+cores_per_node = 64        # unconfirmed: run probe (cores on a GPU node)
 max_nodes      = 2         # largest multi-node GPU run to submit
 
 [paths]

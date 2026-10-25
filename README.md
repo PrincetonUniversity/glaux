@@ -60,7 +60,9 @@ cp user.ini.example user.ini                                 # edit: account, ma
 cp machines/TEMPLATE.cluster machines/della.cluster          # edit: cores, GPUs
 cp machines/TEMPLATE.env     machines/della_GCC-13_OpenMPI.env  # edit: modules, flags
 
-# 2. Check what will run (add -v for every srun command line)
+# 2. Check the node sizes against Slurm, then what will run (add -v for
+#    every srun command line)
+./bench.py probe della
 ./bench.py list della_GCC-13_OpenMPI
 
 # 3. Quick check: build, then run every executable on a tiny mesh for
@@ -183,6 +185,13 @@ unless everything passed. Plain `collect` ignores verification runs.
 hardware settings shared by every toolchain on that cluster: partitions, extra
 `#SBATCH` lines, `srun` binding flags, cores and GPUs per node, and the largest
 multi-node run to submit. See `TEMPLATE.cluster`. It holds nothing personal.
+
+Every full-node step uses all of `cores_per_node` (one rank per core) or
+`gpus_per_node` (one rank per GPU), so these must be right: on a 112-core
+node, the intra-node sweep runs 1, 2, 4, …, 64, 112 ranks and the hybrid
+sweep 112×1, 56×2, 28×4, 14×8, 7×16. `./bench.py probe <cluster>`, run on the
+cluster, compares them with `sinfo` (physical cores, not hyperthreads), and
+every job prints a `WARNING` line if its node has a different core count.
 
 **`user.ini`** (INI, never committed) holds your own settings: Slurm account,
 `mail_user`, and where runs and builds go. `bench.py` reads the first of

@@ -342,6 +342,21 @@ class TestUserConfig(unittest.TestCase):
                     self.assertFalse(cfg.has_option("slurm", key))
 
 
+SINFO = """\
+tiger-c001|2:56:1|(null)
+tiger-c002|2:56:1|(null)
+tiger-c002|2:56:1|(null)
+tiger-g001|2:48:1|gpu:h100:4(S:0-1)
+tiger-g002|2:48:2|gpu:4
+"""
+
+
+class TestProbe(unittest.TestCase):
+
+    def test_node_shapes_counts_physical_cores_and_gpus_once_per_node(self):
+        self.assertEqual(bench.node_shapes(SINFO), {(112, 0): 2, (96, 4): 2})
+
+
 def row(machine, run, step, zcps):
     r = dict.fromkeys(bench.FIELDS, "")
     r.update(cluster="c", machine=machine, bench="b", run=run, step=step,
