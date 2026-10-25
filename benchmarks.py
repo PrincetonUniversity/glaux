@@ -98,6 +98,14 @@ def squarefree_part(n):
     return k * n
 
 
+def cubic_mesh(n, block):
+    """Mesh overrides for an n^3 mesh in block^3 MeshBlocks (domain as in
+    the input file)."""
+    ov = {"mesh/nx%d" % i: n for i in (1, 2, 3)}
+    ov.update({"meshblock/nx%d" % i: block for i in (1, 2, 3)})
+    return ov
+
+
 def weak_mesh(nblocks, block):
     """Mesh overrides for `nblocks` cubic MeshBlocks of `block`^3 cells.
 
@@ -123,19 +131,18 @@ def cpu_weak_mesh(code, ranks):
 
 
 def step(label, nodes, ranks_per_node, threads=1, gpus_per_rank=0,
-         overrides=None, cells_per_rank=None, input=None, verify=None):
+         overrides=None, cells_per_rank=None, input=None):
     """One srun call.
 
     `overrides` are input parameters ("block/name": value) set on the command
     line; they must already exist in the input file.  `cells_per_rank` is
-    cells per MPI rank (one rank per GPU on GPUs).  `input` replaces the benchmark's input
-    file for this step only.  `verify` replaces fields of this step in
-    verification runs (e.g. a smaller mesh on fewer nodes).
+    cells per MPI rank (one rank per GPU on GPUs).  `input` replaces the
+    benchmark's input file for this step only.
     """
     return dict(label=label, nodes=nodes, ranks_per_node=ranks_per_node,
                 threads=threads, gpus_per_rank=gpus_per_rank,
                 overrides=overrides or {}, cells_per_rank=cells_per_rank,
-                input=input, verify=verify)
+                input=input)
 
 
 def bench(name, code, build, device, input, steps, nlim, time, desc):
@@ -217,11 +224,7 @@ def define(cluster):
                 "inputs/athena/athinput.blast3d_mhd_amr",
                 [step("amr", 1, cores),
                  step("uniform1024", cluster.max_nodes, cores,
-                      input="inputs/athena/athinput.blast3d_mhd_uniform",
-                      # 1024^3 needs several nodes' memory; verify the
-                      # input on one node at 256^3.
-                      verify=dict(label="uniform256", nodes=1, overrides={
-                          "mesh/nx%d" % i: 256 for i in (1, 2, 3)}))],
+                      input="inputs/athena/athinput.blast3d_mhd_uniform")],
                 100, "00:45:00",
                 "MHD blast wave, 3-level AMR on 1 node vs uniform 1024^3 on "
                 "%d nodes" % cluster.max_nodes))
@@ -341,4 +344,74 @@ def define(cluster):
             "2D MHD Orszag-Tang 8192^2, strong scaling on %s GPU nodes"
             % ",".join(map(str, ot_nodes))))
 
+    return out
+
+
+# --------------------------------------------------------------------------
+# Verification checks (submit --verify)
+# --------------------------------------------------------------------------
+# Ranks per CPU check: more than one, so MPI boundary exchange runs.
+CHECK_RANKS = 4
+
+
+def checks(cluster):
+    """Return one tiny run per (code, build, input file) used by define().
+
+    A check only shows that the executable starts with the input file and
+    takes one time step (submit --verify runs it for 1 cycle), so the meshes
+    are small and every run fits on part of one node.  Each check overrides
+    at least the parameters the benchmarks override for the same input, so
+    those overrides are exercised too (tests/test_bench.py checks both).
+    """
+    r = CHECK_RANKS
+    linwave = weak_mesh(8, 16)                    # 32^3 in 16^3 blocks
+    cube = cubic_mesh(32, 16)
+    amr = cubic_mesh(64, 16)                      # root grid; still refines
+    square = {"mesh/nx1": 128, "mesh/nx2": 128,
+              "meshblock/nx1": 32, "meshblock/nx2": 32}
+    a, k = "inputs/athena/athinput.", "inputs/athenak/"
+    table = [
+        # name, code, build, input, overrides, ranks, threads
+        ("athena-linwave", "athena", "linwave", a + "linwave3d_mhd",
+         linwave, r, 1),
+        ("athena-hdf5-off", "athena", "linwave-hdf5", a + "linwave3d_mhd",
+         linwave, r, 1),
+        # Writes one HDF5 dump, at cycle 0.
+        ("athena-hdf5-on", "athena", "linwave-hdf5", a + "linwave3d_mhd_hdf5",
+         linwave, r, 1),
+        ("athena-blast-amr", "athena", "blast", a + "blast3d_mhd_amr",
+         amr, r, 1),
+        ("athena-blast", "athena", "blast", a + "blast3d_mhd_uniform",
+         cube, r, 1),
+        ("athena-ot2d", "athena", "ot", a + "orszag_tang2d", square, r, 1),
+        ("athenak-linwave", "athenak", "cpu", k + "linwave3d_mhd.athinput",
+         linwave, r, 1),
+        ("athenak-omp", "athenak", "cpu-omp", k + "linwave3d_mhd.athinput",
+         linwave, r // 2, 2),
+        ("athenak-blast", "athenak", "cpu-blast",
+         k + "blast3d_mhd_uniform.athinput", cube, r, 1),
+        ("athenak-ot2d", "athenak", "cpu", k + "orszag_tang2d.athinput",
+         square, r, 1),
+    ]
+    out = []
+    for name, code, build, inp, ov, ranks, threads in table:
+        s = step("check", 1, ranks, threads=threads, overrides=ov)
+        out.append(bench(name, code, build, "cpu", inp, [s], 1, None,
+                         "Check: %d ranks%s" % (ranks, " x %d threads" % threads
+                                                if threads > 1 else "")))
+
+    gpus = cluster.gpus_per_node
+    if gpus > 0:
+        g = min(2, gpus)          # two GPUs if possible, so MPI runs between them
+        gcube = cubic_mesh(64, 32)
+        for name, build, inp, ov in (
+                ("athenak-gpu-linwave", "gpu", "linwave3d_mhd.athinput",
+                 weak_mesh(8, 32)),
+                ("athenak-gpu-blast", "gpu-blast",
+                 "blast3d_mhd_uniform.athinput", gcube),
+                ("athenak-gpu-ot2d", "gpu", "orszag_tang2d.athinput",
+                 dict(square, **{"meshblock/nx1": 64, "meshblock/nx2": 64}))):
+            s = step("check", 1, g, gpus_per_rank=1, overrides=ov)
+            out.append(bench(name, "athenak", build, "gpu", k + inp, [s], 1,
+                             None, "Check: %d GPUs" % g))
     return out

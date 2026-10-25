@@ -50,11 +50,44 @@ def read_input(path):
 class TestBenchmarks(unittest.TestCase):
 
     def steps(self):
+        """Every step of every benchmark and check on every cluster shape."""
         for shape in CLUSTERS:
             cl = fake_cluster(*shape)
-            for b in benchmarks.define(cl):
+            for b in benchmarks.define(cl) + benchmarks.checks(cl):
                 for s in b["steps"]:
                     yield cl, b, s
+
+    def overrides_by_run(self, defs):
+        """{(code, build, input): set of parameters overridden} over `defs`."""
+        out = {}
+        for b in defs:
+            for s in b["steps"]:
+                key = (b["code"], b["build"], s["input"] or b["input"])
+                out.setdefault(key, set()).update(s["overrides"])
+        return out
+
+    def test_checks_cover_every_build_and_input_with_their_overrides(self):
+        for shape in CLUSTERS:
+            cl = fake_cluster(*shape)
+            used = self.overrides_by_run(benchmarks.define(cl))
+            checked = self.overrides_by_run(benchmarks.checks(cl))
+            for key, keys in used.items():
+                with self.subTest(cores=cl.cores_per_node, run=key):
+                    self.assertIn(key, checked)
+                    self.assertLessEqual(keys, checked[key])
+
+    def test_checks_are_small(self):
+        for shape in CLUSTERS:
+            for b in benchmarks.checks(fake_cluster(*shape)):
+                s = b["steps"][0]
+                p = read_input(os.path.join(REPO, b["input"]))
+                p.update({k: str(v) for k, v in s["overrides"].items()})
+                cells = 1
+                for i in (1, 2, 3):
+                    cells *= int(p["mesh/nx%d" % i])
+                with self.subTest(check=b["name"]):
+                    self.assertEqual((len(b["steps"]), s["nodes"]), (1, 1))
+                    self.assertLessEqual(cells, 64**3)
 
     def test_mesh_divides_into_blocks_with_a_block_per_rank(self):
         for cl, b, s in self.steps():

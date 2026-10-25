@@ -155,6 +155,9 @@ class Machine:
     def benchmarks(self):
         return benchmarks.define(self.cluster)
 
+    def checks(self):
+        return benchmarks.checks(self.cluster)
+
 
 def expand(path):
     return os.path.abspath(os.path.expanduser(os.path.expandvars(path)))
@@ -390,9 +393,11 @@ def build_here(code, build, cmd, dest, ncpu, dry_run):
 # Run jobs
 # --------------------------------------------------------------------------
 def select(machine, args):
-    """Benchmarks matching the command-line filters that this machine can run."""
+    """Benchmarks (verification checks with --verify) matching the
+    command-line filters that this machine can run."""
     chosen = []
-    for b in machine.benchmarks():
+    verify = getattr(args, "verify", False)
+    for b in machine.checks() if verify else machine.benchmarks():
         if args.bench and not any(fnmatch.fnmatch(b["name"], p)
                                   for p in args.bench):
             continue
@@ -440,45 +445,33 @@ def step_layout(s, device):
     return out
 
 
-def smallest_steps(b):
-    """The smallest step for each distinct input file of a benchmark.
-
-    Smallest = fewest nodes, then cores, then GPUs; ties go to the step with
-    fewest ranks (most threads), so hybrid runs exercise OpenMP.  A step's
-    `verify` fields replace its own here.
-    """
-    best = {}
-    for s in b["steps"]:
-        s = dict(s, **(s.get("verify") or {}))
-        inp = s["input"] or b["input"]
-        size = (s["nodes"], s["ranks_per_node"] * s["threads"],
-                s["ranks_per_node"] * s["gpus_per_rank"], s["ranks_per_node"])
-        if inp not in best or size < best[inp][0]:
-            best[inp] = (size, s)
-    return [v[1] for v in best.values()]
-
-
 def write_job(machine, entries, run_dir, job_name, device, time, desc,
               mode="bench", profiler="none", profiled=(), nlim=None,
               step_time=None):
     """Write job.sh and bench.json for a list of (benchmark, step, label).
 
-    A normal job holds the steps of one benchmark; a verification job holds
-    the smallest step of many benchmarks, each run for `nlim` cycles.
+    A normal job holds the steps of one benchmark and has whole nodes; a
+    verification job holds many small checks, each run for `nlim` cycles,
+    and asks for only the cores or GPUs the largest one needs.
     """
     cl = machine.cluster
     gpu = device == "gpu"
+    verify = mode == "verify"
     nodes = max(s["nodes"] for _, s, _ in entries)
     if gpu:
-        ntasks = cl.gpus_per_node
+        ntasks = (max(s["ranks_per_node"] * s["gpus_per_rank"]
+                      for _, s, _ in entries) if verify else cl.gpus_per_node)
         cpus = max(1, cl.gpu_cores_per_node // cl.gpus_per_node)
     else:
-        ntasks, cpus = cl.cores_per_node, 1
+        ntasks = (max(s["ranks_per_node"] * s["threads"] for _, s, _ in entries)
+                  if verify else cl.cores_per_node)
+        cpus = 1
 
     header = sbatch_header(cl, job_name, nodes, ntasks, cpus, time, device,
                            os.path.join(run_dir, "slurm-%j.out"),
-                           gpus_per_node=cl.gpus_per_node if gpu else 0)
-    if mode == "verify":
+                           gpus_per_node=ntasks if gpu else 0,
+                           exclusive=not verify)
+    if verify:
         for extra in cl.get("verify_extra").split(";"):
             if extra.strip():
                 header += "#SBATCH %s\n" % extra.strip()
@@ -863,25 +856,23 @@ def cmd_submit(args):
 
 
 def submit_verify(machine, ready, args, stamp):
-    """One job per device running the smallest step of every benchmark
-    (one per distinct input file) for exactly one cycle."""
+    """One small job per device running every check for exactly one cycle."""
     cl = machine.cluster
     for device in ("cpu", "gpu"):
         chosen = [(b, dep) for b, dep in ready if b["device"] == device]
         if not chosen:
             continue
-        entries = [(b, s, "%s.%s" % (b["name"], s["label"]))
-                   for b, _ in chosen for s in smallest_steps(b)]
+        entries = [(b, b["steps"][0], b["name"]) for b, _ in chosen]
         deps = sorted({dep for _, dep in chosen if dep})
         name = "verify-%s" % device
         run_dir = os.path.join(cl.run_root, machine.name, name, stamp)
         os.makedirs(run_dir, exist_ok=True)
         script = write_job(
             machine, entries, run_dir, name, device,
-            args.time or cl.get("verify_time", "00:30:00"),
-            "Verification: smallest step of each benchmark, 1 cycle",
+            args.time or cl.get("verify_time", "00:15:00"),
+            "Verification: one small run per executable and input, 1 cycle",
             mode="verify", nlim=1,
-            step_time=cl.get("verify_step_time", "00:05:00"))
+            step_time=cl.get("verify_step_time", "00:03:00"))
         jobid = sbatch(script, deps or None, args.dry_run)
         print("  %-26s job %-10s %d steps, %s" % (name, jobid, len(entries),
                                                   run_dir))
@@ -985,8 +976,9 @@ def main():
     sp.add_argument("--no-build", action="store_true",
                     help="never build; assume executables exist")
     sp.add_argument("--verify", action="store_true",
-                    help="quick check: one job per device that runs the "
-                         "smallest step of each benchmark for 1 cycle")
+                    help="quick check: one small job per device that runs "
+                         "each executable and input file for 1 cycle "
+                         "(benchmarks.checks)")
     sp.set_defaults(func=cmd_submit)
 
     sp = sub.add_parser("collect", help="parse run logs into results/<cluster>.csv")

@@ -63,8 +63,8 @@ cp machines/TEMPLATE.env     machines/della_GCC-13_OpenMPI.env  # edit: modules,
 # 2. Check what will run (add -v for every srun command line)
 ./bench.py list della_GCC-13_OpenMPI
 
-# 3. Quick check: build, then run the smallest step of every benchmark for
-#    exactly 1 cycle (one short job per device), and report PASS/FAIL
+# 3. Quick check: build, then run every executable on a tiny mesh for
+#    exactly 1 cycle (one short, small job per device), and report PASS/FAIL
 ./bench.py submit della_GCC-13_OpenMPI --verify
 ./bench.py collect --verify
 
@@ -149,20 +149,30 @@ GPU benchmarks for a toolchain without `ATHENAK_GPU_CMAKE_FLAGS`.
 
 ## Verification mode
 
-`./bench.py submit <machine> --verify` checks that everything builds, launches
-and takes a time step, without spending hours on benchmarks:
+`./bench.py submit <machine> --verify` checks that every executable builds,
+starts with each input file it is benchmarked with, and takes a time step,
+without spending hours on benchmarks. It runs the checks in
+`benchmarks.checks()`, not the benchmarks themselves:
 
-- Each benchmark contributes its smallest step, one per distinct input file.
-  Smallest means fewest nodes, then cores, then GPUs; ties go to the step with
-  more threads, so AthenaK's hybrid build exercises OpenMP. This includes both the
-  AMR and the uniform step of `athena-blast-amr`.
-- Every step runs exactly 1 cycle (`time/nlim=1`).
-- All the steps go into one job per device (`verify-cpu`, `verify-gpu`), so
-  there are only one or two jobs in the queue. They use `verify_time` and
-  `verify_extra` from the cluster file; set a test/debug QOS there for faster
-  turnaround.
+- One check per (code, build, input file) that a benchmark uses, on a tiny
+  mesh (at most 64³): 4 MPI ranks on CPUs (2 ranks × 2 threads for AthenaK's
+  OpenMP build), 2 GPUs on GPU nodes. Athena++'s AMR blast keeps AMR on, so
+  refinement and load balancing still run.
+- Each check sets at least the input parameters the benchmarks override for
+  that input, so a parameter a benchmark tweaks is also tried here. The tests
+  fail if a benchmark uses a build, input or override that no check covers.
+- Every check runs exactly 1 cycle (`time/nlim=1`).
+- All checks go into one job per device (`verify-cpu`, `verify-gpu`) that asks
+  for only the cores or GPUs the largest check needs, not a whole node, so it
+  should start quickly. They use `verify_time` and `verify_extra` from the
+  cluster file or `user.ini`; set a test/debug QOS there for faster turnaround.
 
-`--bench` and `--device` narrow it down as usual. `./bench.py collect --verify`
+Problems that show up only at full-node scale (binding, memory, launching
+every rank) are not checked; the first steps of the real benchmarks catch
+them.
+
+`--bench` (matching check names, e.g. `'athenak-*'`) and `--device` narrow
+it down as usual. `./bench.py collect --verify`
 reports the latest verification run of each machine as PASS (exit code 0 and
 exactly 1 cycle), FAIL (with the log to look at) or NOT RUN, and exits non-zero
 unless everything passed. Plain `collect` ignores verification runs.
