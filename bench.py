@@ -73,8 +73,14 @@ class Cluster:
     def __init__(self, name):
         path = os.path.join(MACHINES, name + ".cluster")
         if not os.path.exists(path):
-            sys.exit("Missing cluster file %s (copy machines/TEMPLATE.cluster)"
-                     % path)
+            known = sorted(
+                os.path.basename(p)[:-len(".cluster")]
+                for p in glob.glob(os.path.join(MACHINES, "*.cluster"))
+                if not p.endswith("TEMPLATE.cluster"))
+            sys.exit("Unknown cluster %r: missing %s\n"
+                     "Available clusters: %s\n"
+                     "(to add one, copy machines/TEMPLATE.cluster)"
+                     % (name, path, ", ".join(known) or "none"))
         cfg = read_ini(path)
         self.name = name
         slurm = dict(cfg["slurm"]) if cfg.has_section("slurm") else {}
