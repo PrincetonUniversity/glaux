@@ -273,16 +273,17 @@ check_cores() {
 '''
 
 
-# run_step <label> <layout> <command...>: run in <label>/, log the command
-# and its output to <label>.log, time to <label>.time, and print one status
-# line.  Each step is one srun, so it is Slurm step $SLURM_JOB_ID.$step_id
-# (for sacct memory).
+# step <label> <layout> names the next step; run_step <command...> then runs
+# it in <label>/, logs the command and its output to <label>.log, times it to
+# <label>.time, and prints one status line.  The command is
+# `srun ... env ... athena ...`, so each step is one srun and therefore Slurm
+# step $SLURM_JOB_ID.$step_id (for sacct memory).
 RUN_STEP = r'''
 step_id=0
 npass=0
 failed=()
+step() { label=$1; layout=$2; }
 run_step() {
-  local label=$1 layout=$2; shift 2
   local t0 t1 rc zc status
   mkdir -p "$label"
   printf '  [%2d/%d] %-34s %-26s ' $((step_id + 1)) "$nsteps" "$label" "$layout"
@@ -426,14 +427,24 @@ def select(machine, args):
 
 
 def step_command(machine, b, s, profiler, out_prefix, nlim=None,
-                 step_time=None):
+                 step_time=None, job=None):
+    """The command for one step.  `job` is the (nodes, tasks per node) the
+    job script asks for in its #SBATCH lines; srun inherits those, so flags
+    that repeat them are left out."""
     cl = machine.cluster
     exe = os.path.join(machine.build_dir(b["code"], b["build"]), "athena")
     inp = os.path.join(REPO, s["input"] or b["input"])
     ntasks = s["nodes"] * s["ranks_per_node"]
-    srun = ["srun", "--nodes=%d" % s["nodes"], "--ntasks=%d" % ntasks,
-            "--ntasks-per-node=%d" % s["ranks_per_node"],
-            "--cpus-per-task=%d" % s["threads"]]
+    job_nodes, job_tpn = job or (None, None)
+    srun = ["srun"]
+    if s["nodes"] != job_nodes:
+        srun.append("--nodes=%d" % s["nodes"])
+    if ntasks != job_nodes * job_tpn if job else True:
+        srun.append("--ntasks=%d" % ntasks)
+    if s["ranks_per_node"] != job_tpn:
+        srun.append("--ntasks-per-node=%d" % s["ranks_per_node"])
+    if s["threads"] != 1:  # srun's default; newer Slurm ignores the job's
+        srun.append("--cpus-per-task=%d" % s["threads"])
     if step_time:
         srun.append("--time=%s" % step_time)
     srun += shlex.split(cl.get("srun_%s_flags" % b["device"]))
@@ -441,8 +452,8 @@ def step_command(machine, b, s, profiler, out_prefix, nlim=None,
     overrides["time/nlim"] = nlim or b["nlim"]
     app = [exe, "-i", inp] + ["%s=%s" % kv for kv in sorted(overrides.items())]
     outer, inner = PROFILERS[profiler]
-    cmd = ["env", "OMP_NUM_THREADS=%d" % s["threads"]]
-    cmd += shlex.split(outer.format(out=out_prefix)) + srun
+    cmd = shlex.split(outer.format(out=out_prefix)) + srun
+    cmd += ["env", "OMP_NUM_THREADS=%d" % s["threads"]]
     cmd += shlex.split(inner.format(out=out_prefix)) + app
     return cmd
 
@@ -499,8 +510,10 @@ def write_job(machine, entries, run_dir, job_name, device, time, desc,
              "# Source before set -u: modulefiles (e.g. anaconda3) may read",
              "# unset variables such as PS1 in a batch shell.",
              "source %s" % shlex.quote(machine.env_file),
-             "set -u",
-             "echo %s" % shlex.quote("%s  (%s)" % (desc, machine.name)),
+             "set -u"]
+    if not gpu and cl.get("cpu_bind"):
+        lines.append("export SLURM_CPU_BIND=%s" % cl.get("cpu_bind"))
+    lines += ["echo %s" % shlex.quote("%s  (%s)" % (desc, machine.name)),
              JOB_BANNER,
              "check_cores %d %s" % (cl.gpu_cores_per_node if gpu
                                     else cl.cores_per_node, cl.name),
@@ -526,10 +539,10 @@ def write_job(machine, entries, run_dir, job_name, device, time, desc,
     for b, s, label in entries:
         prof = profiler if label in profiled else "none"
         cmd = step_command(machine, b, s, prof, os.path.join(run_dir, label),
-                           nlim=nlim, step_time=step_time)
-        lines.append("run_step %s %s %s" % (
-            shlex.quote(label), shlex.quote(step_layout(s, b["device"])),
-            " ".join(shlex.quote(c) for c in cmd)))
+                           nlim=nlim, step_time=step_time, job=(nodes, ntasks))
+        lines.append("step %s %s" % (
+            shlex.quote(label), shlex.quote(step_layout(s, b["device"]))))
+        lines.append("run_step " + " ".join(shlex.quote(c) for c in cmd))
         meta = dict(s)
         meta.update(label=label, step=s["label"], bench=b["name"],
                     code=b["code"], build=b["build"], device=b["device"],
@@ -819,7 +832,7 @@ def cmd_list(args):
             if args.verbose and ok:
                 for s in b["steps"]:
                     cmd = step_command(m, b, s, "none", s["label"])
-                    print("      %s: %s" % (s["label"], " ".join(cmd[2:])))
+                    print("      %s: %s" % (s["label"], " ".join(cmd)))
         print()
 
 

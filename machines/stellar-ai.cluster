@@ -12,8 +12,10 @@ gpu_partition =
 cpu_extra     = --exclusive
 gpu_extra     = --exclusive
 # Extra srun flags for every run step.
-srun_cpu_flags = --cpu-bind=cores
+srun_cpu_flags =
 srun_gpu_flags = --gpus-per-task=1
+# CPU binding for CPU jobs, exported as SLURM_CPU_BIND (srun's --cpu-bind).
+cpu_bind = ldoms
 # Where to compile:
 #   login -- in the shell running bench.py (default; e.g. Princeton RC
 #            clusters, whose compute nodes have no compilers)
