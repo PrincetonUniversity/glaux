@@ -315,13 +315,13 @@ def job_active(jobid):
 
 
 JOB_BANNER = r'''
+lscpu_out=$(lscpu)
+lscpu_field() { sed -n "s/^$1: *//p" <<< "$lscpu_out" | head -1; }
+sockets=$(lscpu_field 'Socket(s)')
+cores=$(lscpu_field 'Core(s) per socket')
+threads=$(lscpu_field 'Thread(s) per core')
 cpu_info() {
-  local model sockets cores threads
-  model=$(lscpu | sed -n 's/^Model name: *//p' | head -1)
-  sockets=$(lscpu | sed -n 's/^Socket(s): *//p')
-  cores=$(lscpu | sed -n 's/^Core(s) per socket: *//p')
-  threads=$(lscpu | sed -n 's/^Thread(s) per core: *//p')
-  echo "$model, $sockets x $cores cores, $threads thread(s)/core"
+  echo "$(lscpu_field 'Model name'), $sockets x $cores cores, $threads thread(s)/core"
 }
 echo "Job       $SLURM_JOB_ID ($SLURM_JOB_NAME) on partition $SLURM_JOB_PARTITION"
 echo "Nodes     $SLURM_JOB_NUM_NODES: $SLURM_JOB_NODELIST"
@@ -332,9 +332,7 @@ echo "Started   $(date)"
 # check_cores <cores_per_node> <cluster>: full-node steps use the cluster
 # file's core count, so warn if this node has a different number.
 check_cores() {
-  local n
-  n=$(( $(lscpu | sed -n 's/^Socket(s): *//p') *
-        $(lscpu | sed -n 's/^Core(s) per socket: *//p') ))
+  local n=$(( sockets * cores ))
   if [[ $n -ne $1 ]]; then
     echo "WARNING   node has $n physical cores, machines/$2.cluster says $1"
   fi
