@@ -479,6 +479,87 @@ class TestArrays(unittest.TestCase):
                                                     bench.slurm_seconds(t))
 
 
+class TestJobScripts(unittest.TestCase):
+    """Job scripts from the committed tiger files, written into a tempdir."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = self.tmp.name
+        ini = os.path.join(d, "user.ini")
+        with open(ini, "w") as f:
+            f.write("[slurm]\naccount = acct\nmail_user = me@x.edu\n"
+                    "[paths]\nrun_root = %s/runs\nbuild_root = %s/builds\n"
+                    % (d, d))
+        patch = mock.patch.object(bench, "USER_CONFIGS", (ini,))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(self.tmp.cleanup)
+        self.machine = bench.Machine("tiger_Intel-OneAPI_IntelMPI")
+
+    def test_sbatch_header(self):
+        h = bench.sbatch_header(self.machine.cluster, "j", 2, 112, 1,
+                                "01:00:00", "cpu", "out-%j", exclusive=False)
+        self.assertIn("#SBATCH --nodes=2\n", h)
+        self.assertIn("#SBATCH --account=acct\n", h)
+        self.assertIn("#SBATCH --mail-user=me@x.edu\n", h)
+        self.assertNotIn("--exclusive", h)
+        self.assertNotIn("--gpus-per-node", h)
+        h = bench.sbatch_header(self.machine.cluster, "j", 1, 4, 16,
+                                "01:00:00", "gpu", "o", gpus_per_node=4)
+        self.assertIn("#SBATCH --gpus-per-node=4\n", h)
+        self.assertIn("#SBATCH --exclusive\n", h)
+
+    def test_step_command_leaves_out_what_the_job_already_asks_for(self):
+        b = [b for b in self.machine.benchmarks()
+             if b["name"] == "athena-mhd-node"][0]
+        full, one = b["steps"][-1], b["steps"][0]
+        cmd = bench.step_command(self.machine, b, full, "none", "x",
+                                 job=(1, 112))
+        self.assertEqual(cmd[:3], ["srun", "env", "OMP_NUM_THREADS=1"])
+        cmd = bench.step_command(self.machine, b, one, "none", "x",
+                                 job=(1, 112))
+        self.assertEqual(cmd[:3], ["srun", "--ntasks=1",
+                                   "--ntasks-per-node=1"])
+        # Without a job shape (`list -v`) every flag is spelled out.
+        cmd = bench.step_command(self.machine, b, full, "none", "x")
+        self.assertIn("--nodes=1", cmd)
+        self.assertIn("--ntasks=112", cmd)
+
+    def test_submit_dry_run_writes_scripts_and_submits_nothing(self):
+        args = types.SimpleNamespace(
+            machine=["tiger_Intel-OneAPI_IntelMPI"], bench=None, device=None,
+            dry_run=True, build_mode=None, profiler="none",
+            profile_steps="last", time=None, rebuild=False, no_build=False,
+            verify=False)
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), \
+                mock.patch.object(bench.subprocess, "call") as call, \
+                mock.patch.object(bench.subprocess, "check_output") as chk:
+            bench.cmd_submit(args)
+        call.assert_not_called()
+        chk.assert_not_called()
+        self.assertIn("[dry-run] sbatch", out.getvalue())
+        runs = os.path.join(self.tmp.name, "runs", self.machine.name)
+        jobs = glob.glob(os.path.join(runs, "*", "*", "job.sh"))
+        self.assertTrue(jobs)
+        arrays = glob.glob(os.path.join(runs, "arrays", "*", "*.sh"))
+        self.assertTrue(arrays)
+        with open(arrays[0]) as f:
+            self.assertIn("#SBATCH --array=0-", f.read())
+
+    def test_verify_dry_run_writes_one_job_per_device(self):
+        args = types.SimpleNamespace(
+            machine=["tiger_Intel-OneAPI_IntelMPI"], bench=None,
+            device="cpu", dry_run=True, build_mode=None, time=None,
+            rebuild=False, no_build=True, verify=True)
+        with mock.patch("sys.stdout", io.StringIO()):
+            bench.cmd_submit(args)
+        runs = os.path.join(self.tmp.name, "runs", self.machine.name)
+        self.assertEqual(
+            [os.path.basename(p) for p in glob.glob(os.path.join(runs, "*"))],
+            ["verify-cpu"])
+
+
 def row(machine, run, step, zcps):
     r = dict.fromkeys(bench.FIELDS, "")
     r.update(cluster="c", machine=machine, bench="b", run=run, step=step,
