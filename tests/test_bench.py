@@ -235,6 +235,13 @@ class TestMemory(unittest.TestCase):
         self.assertEqual(bench.parse_sacct(text),
                          {0: 1.5 * 1024**3, 1: 3.25 * 1024**3})
 
+    def test_latest_jobid_is_numeric(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(bench.latest_jobid(d), "")
+            for name in ("slurm-999.out", "slurm-1000.out", "slurm-x.out"):
+                open(os.path.join(d, name), "w").close()
+            self.assertEqual(bench.latest_jobid(d), "1000")
+
     def test_collect_reports_rss_per_step(self):
         steps = [fake_step("amr", 1, 64), fake_step("uniform", 2, 64)]
         rows = collect_fake_run(steps)

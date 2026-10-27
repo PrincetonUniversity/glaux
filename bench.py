@@ -771,6 +771,14 @@ def read_kv(path):
     return out
 
 
+def latest_jobid(run_dir):
+    """The highest Slurm job id among a run's slurm-<jobid>.out files, or ""."""
+    ids = [int(m.group(1)) for m in (
+        re.match(r"slurm-(\d+)\.out$", os.path.basename(p))
+        for p in glob.glob(os.path.join(run_dir, "slurm-*.out"))) if m]
+    return str(max(ids)) if ids else ""
+
+
 def collect_rows(run_root, cluster=None, machine=None):
     rows = []
     for meta_file in sorted(glob.glob(os.path.join(run_root, "*", "*", "*",
@@ -782,8 +790,7 @@ def collect_rows(run_root, cluster=None, machine=None):
             continue
         if machine and meta["machine"] != machine:
             continue
-        jobs = sorted(glob.glob(os.path.join(run_dir, "slurm-*.out")))
-        jobid = re.sub(r".*slurm-(\d+)\.out", r"\1", jobs[-1]) if jobs else ""
+        jobid = latest_jobid(run_dir)
         base = {}
         mem = step_memory(run_dir, jobid, len(meta["steps"]))
         for s in meta["steps"]:
