@@ -230,6 +230,11 @@ class TestMemory(unittest.TestCase):
         self.assertEqual(bench.parse_sacct(SACCT),
                          {0: 1.5 * 1024**3, 1: 3.25 * 1024**3})
 
+    def test_parse_sacct_reads_array_task_steps(self):
+        text = SACCT.replace("12345", "12340_5")
+        self.assertEqual(bench.parse_sacct(text),
+                         {0: 1.5 * 1024**3, 1: 3.25 * 1024**3})
+
     def test_collect_reports_rss_per_step(self):
         steps = [fake_step("amr", 1, 64), fake_step("uniform", 2, 64)]
         rows = collect_fake_run(steps)
@@ -355,6 +360,50 @@ class TestProbe(unittest.TestCase):
 
     def test_node_shapes_counts_physical_cores_and_gpus_once_per_node(self):
         self.assertEqual(bench.node_shapes(SINFO), {(112, 0): 2, (96, 4): 2})
+
+
+class TestArrays(unittest.TestCase):
+
+    def test_slurm_seconds(self):
+        for text, secs in (("30", 1800), ("30:15", 1815), ("01:30:00", 5400),
+                           ("36:00:00", 129600), ("1-12", 129600),
+                           ("1-12:30", 131400), ("2-00:00:01", 172801)):
+            with self.subTest(time=text):
+                self.assertEqual(bench.slurm_seconds(text), secs)
+
+    def test_groups_by_resources_and_time_within_the_stretch(self):
+        jobs = [("a", "00:30:00", 1), ("a", "00:45:00", 2),
+                ("b", "00:30:00", 3), ("a", "00:20:00", 4),
+                ("a", "00:22:30", 5), ("a", "00:10:00", 6)]
+        # a: 45 min takes 30 and 22:30 (exactly half) but not 20, which
+        # opens the next array with 10 (half of 20).
+        self.assertEqual(bench.array_groups(jobs), [
+            ("a", "00:45:00", [1, 2, 5]),
+            ("b", "00:30:00", [3]),
+            ("a", "00:20:00", [4, 6])])
+
+    def test_every_suite_job_lands_in_one_array_of_its_shape(self):
+        m = types.SimpleNamespace()
+        for shape in CLUSTERS:
+            m.cluster = fake_cluster(*shape)
+            jobs = []
+            for b in benchmarks.define(m.cluster):
+                entries = [(b, s, s["label"]) for s in b["steps"]]
+                key = (b["device"],) + bench.job_shape(m, entries, b["device"])
+                jobs.append((key, b["time"], b["name"]))
+            groups = bench.array_groups(jobs)
+            self.assertEqual(sorted(n for _, _, g in groups for n in g),
+                             sorted(n for _, _, n in jobs))
+            for key, time, names in groups:
+                for k, t, n in jobs:
+                    if n in names:
+                        with self.subTest(cores=shape[0], bench=n):
+                            self.assertEqual(k, key)
+                            self.assertLessEqual(
+                                bench.slurm_seconds(time),
+                                bench.ARRAY_TIME_STRETCH * bench.slurm_seconds(t))
+                            self.assertGreaterEqual(bench.slurm_seconds(time),
+                                                    bench.slurm_seconds(t))
 
 
 def row(machine, run, step, zcps):

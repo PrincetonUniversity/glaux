@@ -116,9 +116,22 @@ linear-wave runs size the domain so that every run has the same cubic cells.
 | `athenak-gpu-blast` | AthenaK, GPU | All GPUs of a node: the blast wave on a uniform 512³ mesh in 128³ MeshBlocks. |
 | `athenak-gpu-ot2d` | AthenaK, GPU | 2D Orszag-Tang vortex, 8192² in 512² MeshBlocks, strong scaling on 1, 2, 4 full GPU nodes (up to the GPU `max_nodes`). |
 
-Each benchmark is one Slurm job, and each sweep point is one `srun` step.
-Steps run in their own subdirectory, so restart and output files don't
-collide.
+Each benchmark is one Slurm job script (`job.sh` in its run directory), and
+each sweep point is one `srun` step. Steps run in their own subdirectory, so
+restart and output files don't collide.
+
+`submit` puts benchmark jobs that ask for the same resources (device, nodes,
+tasks per node, CPUs and GPUs) into one job array, `runs/<machine>/arrays/
+<stamp>/bench-<device>-<nodes>n-<i>.sh`, with one task per benchmark. A job
+may have its time limit raised by at most a factor of 2
+(`bench.py: ARRAY_TIME_STRETCH`) to join an array: the longest job sets the
+array's limit, every job at least half as long joins it, and the rest form
+further arrays the same way. The grouping is worked out from the benchmark
+definitions on each submit, so nothing needs changing when the benchmarks do.
+Each task still logs to `slurm-<jobid>.out` in its benchmark's run directory,
+so `collect` reads arrays and single jobs alike. An array waits on every build
+its tasks need (`build_mode = job`), so one failed build holds the whole array
+back. A job with nothing to share with is submitted on its own.
 
 Builds (`benchmarks.py: ATHENA_BUILDS / ATHENAK_BUILDS`):
 

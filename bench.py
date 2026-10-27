@@ -231,6 +231,47 @@ def sbatch(script, dependency=None, dry_run=False):
     return out.strip().split(";")[0]
 
 
+def slurm_seconds(time):
+    """Seconds in a Slurm time limit: MM, MM:SS, HH:MM:SS, D-HH, D-HH:MM or
+    D-HH:MM:SS."""
+    days, _, rest = time.strip().rpartition("-")
+    parts = [int(x) for x in rest.split(":")]
+    if days:                                    # D-HH[:MM[:SS]]
+        h, m, s = parts + [0] * (3 - len(parts))
+    else:                                       # MM, MM:SS or HH:MM:SS
+        h, m, s = {1: [0, parts[0], 0], 2: [0] + parts}.get(len(parts), parts)
+    return ((int(days or 0) * 24 + h) * 60 + m) * 60 + s
+
+
+# A job may join a job array whose time limit is up to this many times its own.
+ARRAY_TIME_STRETCH = 2
+
+
+def array_groups(jobs):
+    """Split jobs into job arrays.
+
+    `jobs` is a list of (key, time, item); jobs with equal keys ask for the
+    same resources.  Among those, the longest job opens an array that every
+    job at least 1/ARRAY_TIME_STRETCH as long joins, then the longest job
+    left opens the next, and so on: the fewest arrays possible.  Returns
+    [(key, time, [item, ...])] with each array's (longest) time limit, items
+    in their original order.
+    """
+    by_key = {}
+    for i, (key, time, item) in enumerate(jobs):
+        by_key.setdefault(key, []).append((slurm_seconds(time), i, time, item))
+    groups = []
+    for key, members in by_key.items():
+        members.sort(key=lambda m: -m[0])       # longest first (stable)
+        while members:
+            n = sum(m[0] * ARRAY_TIME_STRETCH >= members[0][0]
+                    for m in members)
+            longest = members[0][2]
+            group, members = sorted(members[:n], key=lambda m: m[1]), members[n:]
+            groups.append((group[0][1], key, longest, [m[3] for m in group]))
+    return [g[1:] for g in sorted(groups, key=lambda g: g[0])]
+
+
 # sacct query for peak memory per job step (MaxRSS: the largest task's peak).
 SACCT_ARGS = "-n -P --format=JobID,MaxRSS,NTasks"
 
@@ -472,32 +513,42 @@ def step_layout(s, device):
     return out
 
 
+def job_shape(machine, entries, device, verify=False):
+    """(nodes, tasks per node, CPUs per task, GPUs per node) of the job for a
+    list of (benchmark, step, label).
+
+    A normal job has whole nodes; a verification job asks for only the
+    cores or GPUs the largest check needs.
+    """
+    cl = machine.cluster
+    nodes = max(s["nodes"] for _, s, _ in entries)
+    if device == "gpu":
+        ntasks = (max(s["ranks_per_node"] * s["gpus_per_rank"]
+                      for _, s, _ in entries) if verify else cl.gpus_per_node)
+        return (nodes, ntasks, max(1, cl.gpu_cores_per_node // cl.gpus_per_node),
+                ntasks)
+    ntasks = (max(s["ranks_per_node"] * s["threads"] for _, s, _ in entries)
+              if verify else cl.cores_per_node)
+    return (nodes, ntasks, 1, 0)
+
+
 def write_job(machine, entries, run_dir, job_name, device, time, desc,
               mode="bench", profiler="none", profiled=(), nlim=None,
               step_time=None):
     """Write job.sh and bench.json for a list of (benchmark, step, label).
 
-    A normal job holds the steps of one benchmark and has whole nodes; a
-    verification job holds many small checks, each run for `nlim` cycles,
-    and asks for only the cores or GPUs the largest one needs.
+    A normal job holds the steps of one benchmark; a verification job holds
+    many small checks, each run for `nlim` cycles.  See job_shape for the
+    resources each asks for.
     """
     cl = machine.cluster
     gpu = device == "gpu"
     verify = mode == "verify"
-    nodes = max(s["nodes"] for _, s, _ in entries)
-    if gpu:
-        ntasks = (max(s["ranks_per_node"] * s["gpus_per_rank"]
-                      for _, s, _ in entries) if verify else cl.gpus_per_node)
-        cpus = max(1, cl.gpu_cores_per_node // cl.gpus_per_node)
-    else:
-        ntasks = (max(s["ranks_per_node"] * s["threads"] for _, s, _ in entries)
-                  if verify else cl.cores_per_node)
-        cpus = 1
+    nodes, ntasks, cpus, gpus = job_shape(machine, entries, device, verify)
 
     header = sbatch_header(cl, job_name, nodes, ntasks, cpus, time, device,
                            os.path.join(run_dir, "slurm-%j.out"),
-                           gpus_per_node=ntasks if gpu else 0,
-                           exclusive=not verify)
+                           gpus_per_node=gpus, exclusive=not verify)
     if verify:
         for extra in cl.get("verify_extra").split(";"):
             if extra.strip():
@@ -574,6 +625,32 @@ def write_job(machine, entries, run_dir, job_name, device, time, desc,
     return script
 
 
+def write_array(machine, scripts, path, job_name, device, time, shape):
+    """Write a job-array script whose task i runs scripts[i].
+
+    The scripts are job.sh files from write_job with the same job_shape
+    `shape`; their #SBATCH lines are ignored here.  Each task logs to
+    slurm-<jobid>.out in its script's run directory, as a job of its own
+    would.
+    """
+    nodes, ntasks, cpus, gpus = shape
+    header = sbatch_header(machine.cluster, job_name, nodes, ntasks, cpus,
+                           time, device, path[:-len(".sh")] + "-%A_%a.out",
+                           gpus_per_node=gpus)
+    header += "#SBATCH --array=0-%d\n" % (len(scripts) - 1)
+    lines = [header,
+             "# Generated by bench.py: one task per benchmark job script.",
+             "scripts=(",
+             *("  %s" % shlex.quote(s) for s in scripts),
+             ")",
+             "script=${scripts[$SLURM_ARRAY_TASK_ID]}",
+             'exec bash "$script" > "${script%/*}/slurm-$SLURM_JOB_ID.out" 2>&1',
+             ""]
+    with open(path, "w") as f:
+        f.write("\n".join(lines))
+    return path
+
+
 # --------------------------------------------------------------------------
 # Results
 # --------------------------------------------------------------------------
@@ -623,11 +700,12 @@ def rss_bytes(text):
 
 
 def parse_sacct(text):
-    """{step number: MaxRSS in bytes} from `sacct SACCT_ARGS` output."""
+    """{step number: MaxRSS in bytes} from `sacct SACCT_ARGS` output (job IDs
+    "<job>.<step>", or "<array job>_<task>.<step>" for array tasks)."""
     out = {}
     for line in text.splitlines():
         fields = line.split("|")
-        m = re.match(r"\d+\.(\d+)$", fields[0])
+        m = re.match(r"\d+(?:_\d+)?\.(\d+)$", fields[0])
         rss = rss_bytes(fields[1]) if m and len(fields) > 1 else None
         if rss is not None:
             out[int(m.group(1))] = rss
@@ -922,6 +1000,7 @@ def cmd_submit(args):
         if args.verify:
             submit_verify(m, ready, args, stamp)
             continue
+        jobs = []               # (shape, time, (benchmark, dep, script, dir))
         for b, dep in ready:
             run_dir = os.path.join(m.cluster.run_root, m.name, b["name"], stamp)
             os.makedirs(run_dir, exist_ok=True)
@@ -931,12 +1010,40 @@ def cmd_submit(args):
                 profiled = {b["steps"][-1]["label"]}
             else:
                 profiled = set(args.profile_steps.split(","))
+            entries = [(b, s, s["label"]) for s in b["steps"]]
+            time = args.time or b["time"]
             script = write_job(
-                m, [(b, s, s["label"]) for s in b["steps"]], run_dir,
-                "bench-%s" % b["name"], b["device"], args.time or b["time"],
+                m, entries, run_dir, "bench-%s" % b["name"], b["device"], time,
                 b["desc"], profiler=args.profiler, profiled=profiled)
-            jobid = sbatch(script, [dep] if dep else None, args.dry_run)
+            shape = (b["device"],) + job_shape(m, entries, b["device"])
+            jobs.append((shape, time, (b, dep, script, run_dir)))
+        submit_arrays(m, jobs, args, stamp)
+
+
+def submit_arrays(machine, jobs, args, stamp):
+    """Submit benchmark jobs, those asking for the same resources as one job
+    array (see array_groups).  An array waits on every build its tasks
+    need; a job alone in its group is submitted as it is."""
+    arrays_dir = os.path.join(machine.cluster.run_root, machine.name, "arrays",
+                              stamp)
+    for i, (shape, time, group) in enumerate(array_groups(jobs)):
+        deps = sorted({dep for _, dep, _, _ in group if dep}) or None
+        if len(group) == 1:
+            b, _, script, run_dir = group[0]
+            jobid = sbatch(script, deps, args.dry_run)
             print("  %-26s job %-10s %s" % (b["name"], jobid, run_dir))
+            continue
+        device, nodes = shape[:2]
+        name = "bench-%s-%dn" % (device, nodes)
+        os.makedirs(arrays_dir, exist_ok=True)
+        script = write_array(machine, [s for _, _, s, _ in group],
+                             os.path.join(arrays_dir, "%s-%d.sh" % (name, i)),
+                             name, device, time, shape[1:])
+        jobid = sbatch(script, deps, args.dry_run)
+        print("  array %s: %d jobs, %s, %s" % (jobid, len(group), time, script))
+        for task, (b, _, _, run_dir) in enumerate(group):
+            print("  %-26s job %-10s %s" % (b["name"], "%s_%d" % (jobid, task),
+                                            run_dir))
 
 
 def submit_verify(machine, ready, args, stamp):
