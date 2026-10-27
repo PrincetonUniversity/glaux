@@ -104,6 +104,72 @@ class TestPrompts(unittest.TestCase):
             self.assertIn("from 1 to 3", out)
 
 
+class TestWithoutExtras(unittest.TestCase):
+    """The fallback even on a terminal, as on a 3.6 login node."""
+
+    def test_terminal_without_extras_is_plain(self):
+        with mock.patch.object(ui, "_rich", None), \
+                mock.patch.object(ui, "_questionary", None), \
+                mock.patch.object(ui, "plain", return_value=False), \
+                mock.patch.object(ui, "_input", side_effect=["2"]):
+            self.assertFalse(ui.fancy())
+            _, out = run(ui.table, ["a"], [["x"]], title="T")
+            self.assertEqual(out, "T\n  a             \n  x             \n")
+            self.assertEqual(ui.status("PASS    "), "PASS    ")
+            self.assertEqual(run(ui.choose, "Pick", ["p", "q"])[0], "q")
+
+
+@unittest.skipIf(ui._rich is None, "rich is not installed")
+class TestRich(unittest.TestCase):
+
+    def setUp(self):
+        import rich.console
+        self.out = io.StringIO()
+        for p in (mock.patch.object(ui, "plain", return_value=False),
+                  mock.patch.object(ui, "_console", lambda stderr=False:
+                                    rich.console.Console(
+                                        file=self.out, width=200,
+                                        highlight=False, soft_wrap=True,
+                                        color_system=None))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_table_and_markup_survive(self):
+        ui.table(["step", "zcps"], [["n001", "1e+07"], ["[della slurm]", ""]],
+                 title="\nm  b  run r1")
+        text = self.out.getvalue()
+        for word in ("m  b  run r1", "step", "zcps", "n001", "1e+07",
+                     "[della slurm]"):
+            self.assertIn(word, text)
+
+    def test_messages(self):
+        ui.heading("Cluster [x]")
+        ui.info("[dry-run] would write f")
+        text = self.out.getvalue()
+        self.assertIn("Cluster [x]", text)
+        self.assertIn("[dry-run] would write f", text)
+
+    def test_status_keeps_the_word(self):
+        self.assertIn("PASS", ui.status("PASS    "))
+        self.assertEqual(ui.status("weird"), "weird")
+
+
+@unittest.skipIf(ui._questionary is None, "questionary is not installed")
+class TestQuestionary(unittest.TestCase):
+
+    def test_choose_returns_the_value_of_the_picked_label(self):
+        select = mock.Mock()
+        select.return_value.ask.return_value = 1
+        with mock.patch.object(ui, "plain", return_value=False), \
+                mock.patch.object(ui._questionary, "select", select), \
+                mock.patch("sys.stdin") as stdin:
+            stdin.isatty.return_value = True
+            value = ui.choose("Editor", [("vim", ["vim"]),
+                                         ("nano", ["nano"])], default=1)
+        self.assertEqual(value, ["nano"])
+        self.assertEqual(select.call_args[1]["default"].value, 1)
+
+
 class TestCodeRules(unittest.TestCase):
 
     @unittest.skipIf(sys.version_info < (3, 8), "needs ast feature_version")

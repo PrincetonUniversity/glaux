@@ -1,0 +1,29 @@
+# glaux is a directory of scripts, not an installable package: bench.py
+# finds machines/, inputs/ and codes/ next to itself.  This file only
+# declares the optional packages that make the output nicer; everything
+# works without them on the standard library (Python 3.6+).
+#
+#   ./bench.py ...                              no extras needed
+#   uv run --extra pretty ./bench.py setup      colours, tables, arrow keys
+#
+# environment.yml (conda) is generated from this file:
+#   python3 scripts/make_environment.py
+
+[project]
+name = "glaux"
+version = "0.1.0"
+description = "HPC cluster performance gauges with Athena++ and AthenaK"
+readme = "README.md"
+requires-python = ">=3.6"
+dependencies = []
+
+[project.optional-dependencies]
+# rich and questionary need Python 3.8+; older Pythons get the plain
+# standard-library output.
+pretty = [
+    "rich>=12; python_version >= '3.8'",
+    "questionary>=1.10; python_version >= '3.8'",
+]
+
+[tool.uv]
+package = false

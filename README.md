@@ -36,6 +36,8 @@ glaux/
 │   └── build_athenak.sh     # cmake + build one AthenaK variant
 ├── tests/                   # python3 -m unittest discover tests (no cluster needed)
 ├── user.ini.example         # per-user settings: copy to user.ini (git-ignored)
+├── pyproject.toml, uv.lock   # optional packages for nicer output (uv)
+├── environment.yml          # the same for conda (generated: scripts/make_environment.py)
 ├── results/<cluster>.csv    # collected numbers (committed)
 ├── builds/                  # executables, one per toolchain x variant (git-ignored)
 └── runs/                    # job scripts, logs, profiles (git-ignored)
@@ -124,6 +126,28 @@ Useful options:
 | `--build-mode login\|job` | Override the cluster's `build_mode` (see below) |
 | `build` | Only build, e.g. to check a new toolchain compiles |
 | `--rebuild` | Rebuild even if `BUILD_OK` exists (e.g. after `git submodule update --remote`) |
+
+## Python and optional packages
+
+`bench.py` needs only Python 3.6 or newer and its standard library, so a
+login node's system `python3` runs it as it is. With
+[rich](https://github.com/Textualize/rich) and
+[questionary](https://github.com/tmbo/questionary) installed (Python 3.8+),
+output gets colours, rules and tables, and `setup`'s menus take arrow
+keys. Either way gives the same results:
+
+```bash
+uv run --extra pretty ./bench.py setup          # uv: installs them on first use
+conda env create -f environment.yml             # conda: the same packages
+pip install --user rich questionary             # or plain pip
+```
+
+Output stays plain in job logs and pipes, or with `GLAUX_PLAIN=1` or
+`NO_COLOR` set. uv keeps its environment in `.venv/`, which is
+git-ignored. If the repo is in a synced folder (e.g. Dropbox), point
+`UV_PROJECT_ENVIRONMENT` somewhere else.
+`environment.yml` is generated from `pyproject.toml` by
+`python3 scripts/make_environment.py`, and a test checks the two agree.
 
 ## The benchmarks
 

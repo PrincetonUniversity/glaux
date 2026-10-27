@@ -1,0 +1,10 @@
+# Generated from pyproject.toml by scripts/make_environment.py;
+# edit pyproject.toml and rerun it instead of editing this.
+#   conda env create -f environment.yml
+name: glaux
+channels:
+  - conda-forge
+dependencies:
+  - python>=3.8
+  - questionary>=1.10
+  - rich>=12
