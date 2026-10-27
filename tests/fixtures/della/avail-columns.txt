@@ -1,0 +1,63 @@
+--------------------------------- /usr/share/Modules/modulefiles ----------------------------------
+dot  module-git  module-info  modules  null  use.own
+
+------------------------------ /usr/local/share/Modules/modulefiles -------------------------------
+boost/1.66.0                             hdf5/gcc/intel-mpi/1.14.4
+boost/1.85.0                             hdf5/gcc/openmpi-4.1.6/1.14.4
+cmake/3.30.8                             hdf5/oneapi-2024.2/1.14.4
+cudatoolkit/11.8                         hdf5/oneapi-2024.2/intel-mpi/1.14.4
+cudatoolkit/12.6                         hdf5/oneapi-2024.2/openmpi-4.1.6/1.14.4
+cudatoolkit/12.8                         nco/netcdf-4.9.2/hdf5-1.14.4/5.3.0
+cudatoolkit/12.9                         netcdf/aocc-5.0.0/hdf5-1.14.4/4.9.2
+cudatoolkit/13.0                         netcdf/aocc-5.0.0/hdf5-1.14.4/openmpi-4.1.6/4.9.2
+cudatoolkit/13.1                         netcdf/gcc/hdf5-1.14.4/4.9.2
+cudatoolkit/13.2                         netcdf/gcc/hdf5-1.14.4/intel-mpi/4.9.2
+cudatoolkit/13.3                         netcdf/gcc/hdf5-1.14.4/openmpi-4.1.6/4.9.2
+fftw/aocc-5.0.0/3.3.10                   netcdf/oneapi-2024.2/hdf5-1.14.4/4.9.2
+fftw/aocc-5.0.0/openmpi-4.1.6/3.3.10     netcdf/oneapi-2024.2/hdf5-1.14.4/intel-mpi/4.9.2
+fftw/gcc/3.3.10                          netcdf/oneapi-2024.2/hdf5-1.14.4/openmpi-4.1.6/4.9.2
+fftw/gcc/intel-mpi/2.1.5                 openblas/0.3.x
+fftw/gcc/intel-mpi/3.3.10                openmpi/aocc-5.0.0/4.1.6
+fftw/gcc/openmpi-4.1.6/2.1.5             openmpi/cuda-12.6/gcc/4.1.6
+fftw/gcc/openmpi-4.1.6/3.3.10            openmpi/cuda-12.6/nvhpc-24.11/4.1.6
+fftw/nvhpc-25.5/2.1.5                    openmpi/cuda-12.9/nvhpc-25.5/4.1.8
+fftw/nvhpc-25.5/3.3.10                   openmpi/cuda-13.0/gcc/4.1.8
+fftw/nvhpc-25.5/openmpi-4.1.8/2.1.5      openmpi/gcc/4.1.6
+fftw/nvhpc-25.5/openmpi-4.1.8/3.3.10     openmpi/gcc/4.1.8
+fftw/oneapi-2024.2/2.1.5                 openmpi/intel-classic-2023.2.3/4.1.6
+fftw/oneapi-2024.2/3.3.10                openmpi/nvhpc-24.11/4.1.6
+fftw/oneapi-2024.2/intel-mpi/2.1.5       openmpi/nvhpc-25.5/4.1.8
+fftw/oneapi-2024.2/intel-mpi/3.3.10      openmpi/oneapi-2024.2/4.1.6
+fftw/oneapi-2024.2/openmpi-4.1.6/2.1.5   proxy/default
+fftw/oneapi-2024.2/openmpi-4.1.6/3.3.10  R/4.4.2
+gdal/3.10.3                              R/4.5.0
+gsl/2.6                                  R/4.5.1
+hdf5/aocc-5.0.0/1.14.4                   R/4.6.0
+hdf5/aocc-5.0.0/openmpi-4.1.6/1.14.4     scotch/7.0.6
+hdf5/gcc/1.14.4                          scotch/openmpi-4.1.6/7.0.6
+
+--------------------------------- /opt/share/Modules/modulefiles ----------------------------------
+aocc/5.0.0               intel-inspector/oneapi           intel/2024.2                 nvhpc/25.5
+aocl/aocc/5.0.0          intel-ipp/2021.12                java/1.8.0
+aocl/aocc/5.0.0-ILP64    intel-llvm/2024.2                java/11
+aocl/gcc/5.0.0           intel-mkl/2023.2.0               java/17
+aocl/gcc/5.0.0-ILP64     intel-mkl/2024.2                 nsight-systems/2024.4.1
+gcc-toolset/14           intel-mpi/gcc/2021.13            nsight-systems/2025.3.1
+gcc/11                   intel-mpi/intel-classic/2021.13  nvhpc-hpcx-2.20-cuda12/25.5
+intel-advisor/oneapi     intel-mpi/oneapi/2021.13         nvhpc-hpcx-cuda12/24.11
+intel-classic/2023.2.3   intel-oneapi/2024.2              nvhpc-hpcx-cuda12/25.5
+intel-debugger/2023.2.0  intel-rt/2023.2.3                nvhpc-hpcx/24.11
+intel-debugger/2024.2    intel-rt/2024.2                  nvhpc-hpcx/25.5
+intel-dpct/2024.2        intel-tac/2022.1                 nvhpc-nocompiler/24.11
+intel-dpl/2022.2.0       intel-tbb/2021.10.0              nvhpc-nocompiler/25.5
+intel-dpl/2022.6         intel-tbb/2021.13                nvhpc/24.11
+
+-------------------------------- /usr/licensed/Modules/modulefiles --------------------------------
+anaconda3/2025.12        gurobi/8.0.1      map/26.0             matlab/R2017b
+anaconda3/2026.7         gurobi/9.0.1      matlab/R2013a        stata/16.1
+
+-------------------------- /projects/SOFTWARE/Modules/modulefiles/della9 --------------------------
+alphafold/3.0.1           rosetta/3.15
+
+Key:
+default-version  modulepath

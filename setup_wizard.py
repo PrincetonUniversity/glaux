@@ -306,21 +306,16 @@ def best(modules):
 MPI_FAMILIES = collections.OrderedDict([("openmpi", "OpenMPI"),
                                         ("intel-mpi", "IntelMPI")])
 
-
-def mpi_modules(modules):
-    """MPI modules (PRC names them <mpi>/<compiler>/<version>), defaults
-    first, then by MPI, compiler and newest version."""
-    mpis = [m for m in modules if m.family in MPI_FAMILIES]
-    return sorted(mpis, key=lambda m: (
-        not m.default, list(MPI_FAMILIES).index(m.family), m.middle,
-        [(-a, -b, c) for a, b, c in version_key(m.version)]))
-
-
-# Compiler (the part of an MPI module name after the first '/') ->
-# (label for machine names, C++ compiler for Athena++'s configure.py).
-COMPILERS = {"gcc": ("GCC", "g++"), "oneapi": ("Intel-OneAPI", "icpx"),
-             "intel": ("Intel-OneAPI", "icpx"), "nvhpc": ("NVHPC", "nvc++"),
-             "aocc": ("AOCC", "clang++"), "clang": ("Clang", "clang++")}
+# Compiler (as named inside MPI module names) -> (label for machine names,
+# Athena++'s --cxx, the MPI wrapper for Intel MPI).  Also the order MPI
+# modules are offered in.  Open MPI's wrapper is always mpicxx.
+COMPILERS = collections.OrderedDict([
+    ("gcc", ("GCC", "g++", "mpicxx")),          # Intel MPI's mpicxx is g++
+    ("oneapi", ("Intel-OneAPI", "icpx", "mpiicpx")),
+    ("intel-classic", ("Intel-Classic", "icpc", "mpiicpc")),
+    ("aocc", ("AOCC", "aocc", "mpicxx")),
+    ("nvhpc", ("NVHPC", "nvc++", "mpicxx")),
+])
 
 # GPU type from sinfo's GRES -> Kokkos architecture.
 KOKKOS_ARCH = {"v100": "VOLTA70", "a100": "AMPERE80", "h100": "HOPPER90",
@@ -334,64 +329,140 @@ def kokkos_arch(gpu_type):
     return KOKKOS_ARCH.get((gpu_type or "").lower())
 
 
-Toolchain = collections.namedtuple(
-    "Toolchain", "name modules compiler cxx mpicxx hdf5 cuda")
+def split_version(token):
+    """'intel-classic-2023.2.3' -> ('intel-classic', '2023.2.3'): the
+    version follows the last '-' that comes before a digit.  ('gcc', None)
+    for a token without one."""
+    m = re.match(r"^(.+?)-(\d[\w.]*)$", token)
+    return (m.group(1), m.group(2)) if m else (token, None)
+
+
+MpiParts = collections.namedtuple("MpiParts", "compiler version cuda")
+
+
+def mpi_parts(mpi):
+    """What an MPI module's name says it was built with, e.g.
+    openmpi/cuda-12.6/nvhpc-24.11/4.1.6 -> ('nvhpc', '24.11', '12.6').
+    The compiler is None if the name doesn't say."""
+    compiler = version = cuda = None
+    for token in mpi.middle:
+        name, ver = split_version(token)
+        if name == "cuda" and cuda is None:
+            cuda = ver
+        elif compiler is None:
+            compiler, version = name.lower(), ver
+    return MpiParts(compiler, version, cuda)
 
 
 def compiler_of(mpi):
-    """The compiler an MPI module was built with: 'gcc', 'oneapi', ... or
-    None if its name doesn't say."""
-    return mpi.middle[0].split("-")[0].lower() if mpi.middle else None
+    return mpi_parts(mpi).compiler
+
+
+def unsupported(mpi):
+    """Why setup can't make a toolchain from this MPI module, or None."""
+    parts = mpi_parts(mpi)
+    if parts.cuda and parts.compiler not in (None, "gcc"):
+        return ("CUDA with %s: AthenaK's GPU builds here use nvcc_wrapper "
+                "with GCC" % parts.compiler)
+    return None
+
+
+def module_for(modules, families, version=None):
+    """The module of one of `families` with this version, else the best
+    one of them; None if there is none."""
+    mods = [m for m in modules if m.family in families]
+    exact = [m for m in mods if version and m.version == version]
+    return best(exact or mods)
+
+
+def matches(token, name, version):
+    """Whether a name-version token in a module path (gcc, oneapi-2024.2,
+    openmpi-4.1.6) is `name`, with `version` if both give one."""
+    tname, tver = split_version(token)
+    return tname == name and (not tver or not version or tver == version)
+
+
+Toolchain = collections.namedtuple(
+    "Toolchain", "name modules compiler cxx mpicxx hdf5 cuda arch")
 
 
 def toolchain(mpi, modules, compiler=None):
     """The toolchain an MPI module implies: modules to load (compiler,
-    MPI, matching HDF5) and the compiler commands.  `compiler` overrides
-    compiler_of(mpi).  The system gcc needs no module."""
-    comp = compiler or compiler_of(mpi) or "gcc"
-    label, cxx = COMPILERS.get(comp, (comp.upper(), "g++"))
+    CUDA, MPI, matching HDF5) and the compiler commands.  `compiler`
+    overrides the one in the module's name.  The system gcc needs no
+    module.  A CUDA-aware MPI (openmpi/cuda-12.6/gcc/...) loads the same
+    cudatoolkit version and makes a CUDA toolchain (Kokkos arch still to
+    be set)."""
+    parts = mpi_parts(mpi)
+    comp = compiler or parts.compiler or "gcc"
+    label, cxx, intel_wrapper = COMPILERS.get(comp, (comp.upper(), "g++",
+                                                     "mpicxx"))
     load = []
-    if comp in ("oneapi", "intel"):
-        oneapi = best([m for m in modules if m.family == "intel-oneapi"])
-        if oneapi:
-            load.append(oneapi.full)
-        same = [m for m in modules if m.family == "intel" and oneapi
-                and m.version == oneapi.version]
-        intel = best(same or [m for m in modules if m.family == "intel"])
-        if intel:
-            load.append(intel.full)
-    elif comp != "gcc":
-        own = best([m for m in modules if m.family == comp])
+    if comp == "oneapi":
+        oneapi = module_for(modules, ("intel-oneapi",), parts.version)
+        intel = module_for(modules, ("intel",),
+                           parts.version or (oneapi and oneapi.version))
+        load += [m.full for m in (oneapi, intel) if m]
+    elif comp != "gcc" or parts.version:
+        own = module_for(modules, (comp,) if comp != "gcc"
+                         else ("gcc", "gcc-toolset"), parts.version)
         if own:
             load.append(own.full)
+    cuda = None
+    if parts.cuda:
+        cuda = module_for(modules, ("cudatoolkit", "cuda"), parts.cuda)
+        if cuda:
+            load.append(cuda.full)
+            label += "-CUDA"
     load.append(mpi.full)
-    # mpicxx of Intel MPI wraps g++; mpiicpx wraps icpx.
-    mpicxx = "mpiicpx" if mpi.family == "intel-mpi" and cxx == "icpx" \
-        else "mpicxx"
-    # HDF5 built with this compiler and MPI, e.g. hdf5/oneapi-2024.2/
-    # intel-mpi/1.14.4; one naming this MPI's version first.
-    hdf5 = [m for m in modules if m.family == "hdf5"
-            and any(p.startswith(mpi.family) for p in m.middle)
-            and any(p.startswith(comp) and not p.startswith(mpi.family)
-                    for p in m.middle)]
-    hdf5 = max(hdf5, default=None, key=lambda m: (
-        any(p.endswith("-" + mpi.version) for p in m.middle), m.default,
-        version_key(m.version)))
+    mpicxx = intel_wrapper if mpi.family == "intel-mpi" else "mpicxx"
+    # HDF5 built with this compiler and this MPI (and its version), e.g.
+    # hdf5/oneapi-2024.2/intel-mpi/1.14.4.  None for a CUDA-aware MPI:
+    # PRC's HDF5 modules are built against the plain one.
+    hdf5 = None
+    if not parts.cuda:
+        hdf5 = best([m for m in modules if m.family == "hdf5"
+                     and any(matches(t, comp, parts.version)
+                             for t in m.middle)
+                     and any(matches(t, mpi.family, mpi.version)
+                             for t in m.middle)])
     if hdf5:
         load.append(hdf5.full)
-    return Toolchain("%s_%s" % (label, MPI_FAMILIES[mpi.family]), load, comp,
-                     cxx, mpicxx, bool(hdf5), None)
+    name = "%s_%s" % (re.sub(r"[^A-Za-z0-9.-]", "-", label),
+                      MPI_FAMILIES[mpi.family])
+    return Toolchain(name, load, comp, cxx, mpicxx, bool(hdf5),
+                     cuda.full if cuda else None, None)
+
+
+def mpi_modules(modules, gpus=0):
+    """MPI modules that setup can use (PRC names them <mpi>/[cuda-<ver>/]
+    <compiler>[-<ver>]/<version>).  Defaults first; then, on a cluster
+    with GPUs, CUDA-aware ones (and last otherwise); then those with a
+    matching HDF5; then by MPI, compiler and newest version."""
+    def key(m):
+        parts = mpi_parts(m)
+        comps = list(COMPILERS)
+        return (not m.default, bool(parts.cuda) != bool(gpus),
+                not toolchain(m, modules).hdf5,
+                list(MPI_FAMILIES).index(m.family),
+                comps.index(parts.compiler) if parts.compiler in comps
+                else len(comps), parts.compiler or "",
+                [(-a, -b, c) for a, b, c in version_key(m.version)])
+    return sorted((m for m in modules if m.family in MPI_FAMILIES
+                   and not unsupported(m)), key=key)
 
 
 def cuda_module(modules):
     return best([m for m in modules if m.family in ("cudatoolkit", "cuda")])
 
 
-def with_cuda(tc, cuda, arch):
-    """`tc` plus a CUDA module and Kokkos arch for AthenaK GPU builds."""
+def with_cuda(tc, cuda, arch=None):
+    """`tc` (built without CUDA) plus a CUDA module, for AthenaK GPU
+    builds."""
     label, mpi = tc.name.split("_", 1)
     return tc._replace(name="%s-CUDA_%s" % (label, mpi),
-                       modules=tc.modules + [cuda.full], cuda=arch)
+                       modules=tc.modules + [cuda.full], cuda=cuda.full,
+                       arch=arch)
 
 
 def env_file_text(template, machine, tc):
@@ -414,15 +485,15 @@ def env_file_text(template, machine, tc):
                                    "--lib_path=${HDF5DIR:-}/lib64"
                                    if tc.hdf5 else "",
               "ATHENAK_CPU_CMAKE_FLAGS": cpu, "ATHENAK_GPU_CMAKE_FLAGS": ""}
-    if tc.cuda:
+    if tc.cuda and tc.arch:
         values["ATHENAK_GPU_CMAKE_FLAGS"] = (
             "-DCMAKE_CXX_COMPILER=@ATHENAK@/kokkos/bin/nvcc_wrapper "
             "-DAthena_ENABLE_MPI=ON -DKokkos_ENABLE_CUDA=ON "
-            "-DKokkos_ARCH_%s=ON" % tc.cuda)
+            "-DKokkos_ARCH_%s=ON" % tc.arch)
     for name, value in values.items():
         text = re.sub(r'(?m)^export %s=".*?"' % name,
                       lambda m: 'export %s="%s"' % (name, value), text)
-    if tc.cuda:
+    if tc.cuda and tc.arch:
         text = re.sub(r'(?m)^(export ATHENAK_GPU_CMAKE_FLAGS=.*\n)',
                       lambda m: m.group(1) + "# nvcc_wrapper calls the MPI "
                       "compiler wrapper as its host compiler.\n"
@@ -698,40 +769,55 @@ def env_problems(path):
     return []
 
 
+def pick_arch(ctx, gpu):
+    arch = kokkos_arch(gpu["type"])
+    if arch:
+        ui.info("GPU %s: Kokkos arch %s" % (gpu["type"], arch))
+        return arch
+    return ctx.choose("Kokkos arch for %s GPUs:" % (gpu["type"] or "these"),
+                      sorted(set(KOKKOS_ARCH.values())))
+
+
 def pick_toolchain(ctx, modules, gpu):
     """A Toolchain chosen from the MPI modules, or None for a bare
     template."""
-    mpis = mpi_modules(modules)
+    for m in modules:
+        if m.family in MPI_FAMILIES and unsupported(m):
+            ui.info("Skipping %s: %s." % (m.full, unsupported(m)))
+    mpis = mpi_modules(modules, gpu["gpus"])
     if not mpis:
         ui.info("No MPI modules found.")
         return None
+
+    def label(m):
+        tc = toolchain(m, modules)
+        tags = [t for t, on in (("default", m.default), ("CUDA", tc.cuda),
+                                ("HDF5", tc.hdf5)) if on]
+        return m.full + (" (%s)" % ", ".join(tags) if tags else "")
     mpi = ctx.choose(
-        "MPI module (its name sets the compiler; * marks the default):",
-        [("%s%s" % (m.full, " (default)" if m.default else ""), m)
-         for m in mpis] + [("none of these: edit the template", None)])
+        "MPI module (its name sets the compiler; CUDA-aware ones give GPU "
+        "builds):", [(label(m), m) for m in mpis]
+        + [("none of these: edit the template", None)])
     if mpi is None:
         return None
     comp = compiler_of(mpi)
     if comp is None:
         comp = ctx.choose("%s doesn't name its compiler; which is it?"
-                          % mpi.full, sorted(COMPILERS))
+                          % mpi.full, list(COMPILERS))
     tc = toolchain(mpi, modules, comp)
     if comp == "gcc" and not ctx.which("g++"):
         ui.warn("no g++ on PATH: add a gcc module to the env file")
+    if tc.cuda:
+        return tc._replace(arch=pick_arch(ctx, gpu))
     cuda = cuda_module(modules)
-    if gpu["gpus"] and cuda and comp == "gcc" and ctx.confirm(
-            "Add AthenaK GPU builds with %s?" % cuda.full, True):
-        arch = kokkos_arch(gpu["type"])
-        if arch:
-            ui.info("GPU %s: Kokkos arch %s" % (gpu["type"], arch))
-        else:
-            arch = ctx.choose("Kokkos arch for %s GPUs:" % (
-                gpu["type"] or "these"),
-                sorted(set(KOKKOS_ARCH.values())))
-        tc = with_cuda(tc, cuda, arch)
-    elif gpu["gpus"] and comp != "gcc":
-        ui.info("GPU builds use nvcc_wrapper with GCC: pick a GCC MPI in "
-                "another round for them.")
+    cuda_aware = any(mpi_parts(m).cuda for m in mpis)
+    if gpu["gpus"] and cuda and comp == "gcc" and not cuda_aware and \
+            ctx.confirm("Add AthenaK GPU builds with %s?" % cuda.full, True):
+        tc = with_cuda(tc, cuda, pick_arch(ctx, gpu))
+    elif gpu["gpus"]:
+        ui.info("No GPU builds with this toolchain%s." % (
+            ": pick a CUDA-aware MPI in another round for them"
+            if cuda_aware else ""))
     return tc
 
 
