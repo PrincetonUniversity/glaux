@@ -582,5 +582,68 @@ class TestToolchainStep(SetupCase):
                 REPO, "machines", "tiger_Intel-OneAPI_IntelMPI.env"), names))
 
 
+class TestWholeSetup(SetupCase):
+
+    def test_new_cluster_from_start_to_verify(self):
+        avail = os.path.join(self.dir, "avail.txt")
+        with open(avail, "w") as f:
+            f.write(TCL_COLUMNS)
+        run = fake_run({"sinfo": (0, SINFO),
+                        "sacctmgr": (0, "astro|\n")})
+        which = fake_which("vim", "g++", "sinfo", "sacctmgr", "sbatch")
+        answers = [
+            "",         # cluster: della, from the hostname
+            "",         # user.ini in ~/.config/glaux (here: home/)
+            "",         # account: astro
+            "",         # mail: me@princeton.edu
+            "n",        # don't edit user.ini
+            "n",        # don't edit della.cluster
+            "1",        # openmpi/gcc/4.1.6 (default)
+            "",         # GPU builds: yes
+            "",         # machine name
+            "n",        # don't edit the env file
+            "",         # no more toolchains
+            "y",        # run --verify
+        ]
+        ctx = self.context(answers, cluster=None, hostname="della-gpu",
+                           which=which, run=run, module_avail=avail)
+        ctx.slurm_confs = []
+        out = io.StringIO()
+        with mock.patch.object(bench, "cmd_submit") as submit, \
+                mock.patch.object(bench, "cmd_probe") as probe, \
+                mock.patch("sys.stdout", out), \
+                mock.patch("sys.stderr", io.StringIO()):
+            sw.main(types.SimpleNamespace(), ctx)
+        args = submit.call_args[0][0]
+        self.assertEqual((args.machine, args.verify, args.dry_run),
+                         (["della_GCC-CUDA_OpenMPI"], True, False))
+        probe.assert_called_once()
+        cfg = bench.read_ini(self.configs[1])
+        self.assertEqual(cfg["della slurm"]["account"], "astro")
+        cl = bench.Cluster("della")
+        self.assertEqual((cl.get("account"), cl.cores_per_node,
+                          cl.gpus_per_node), ("astro", 112, 4))
+        self.assertIn("della_GCC-CUDA_OpenMPI", out.getvalue())
+        self.assertIn("collect --verify", out.getvalue())
+
+    def test_dry_run_without_a_terminal_writes_nothing(self):
+        before = sorted(os.listdir(self.machines))
+        ctx = self.context([], dry_run=True, cluster="della")
+        ctx.interactive = False
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), \
+                mock.patch("sys.stderr", io.StringIO()):
+            sw.main(types.SimpleNamespace(), ctx)
+        self.assertEqual(sorted(os.listdir(self.machines)), before)
+        self.assertFalse(any(os.path.exists(p) for p in self.configs))
+        self.assertIn("submit della_GCC_OpenMPI --verify", out.getvalue())
+
+    def test_needs_a_terminal_unless_dry_run(self):
+        ctx = self.context([])
+        ctx.interactive = False
+        with self.assertRaises(SystemExit):
+            sw.main(types.SimpleNamespace(), ctx)
+
+
 if __name__ == "__main__":
     unittest.main()

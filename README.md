@@ -16,7 +16,9 @@ Athena's codes perform.
 
 ```
 glaux/
-├── bench.py                 # driver: list / build / submit / collect
+├── bench.py                 # driver: setup / probe / list / build / submit / collect
+├── setup_wizard.py          # the guided `setup` (quick start)
+├── ui.py                    # terminal output, prompts and menus
 ├── benchmarks.py            # what to build and run (edit this to change the suite)
 ├── codes/
 │   ├── athena/              # submodule, tracks main
@@ -55,6 +57,28 @@ first `_`, so it cannot contain `_` itself, and `machines/<cluster>.cluster`
 must exist for every env file.
 
 ## Quick start on a new cluster
+
+**Guided setup:** on the cluster's login node, `./bench.py setup` (also
+`auto` or `hand-hold`) walks through steps 1–3 below and asks before
+each change:
+
+- **user.ini.** It creates one from `user.ini.example`, offering your
+  Slurm account from `sacctmgr`, and opens it in an editor you pick.
+- **Cluster.** It guesses the cluster from Slurm or the hostname and
+  writes `machines/<cluster>.cluster` with the node sizes from `sinfo`.
+- **Toolchain.** You pick an MPI module from `module avail`, and it
+  writes `machines/<cluster>_<Compiler>_<MPI>.env` with the matching
+  compiler, HDF5 and, on GPU clusters, CUDA modules.
+- **Check.** It runs `probe` and `list`, and offers to start
+  `submit --verify`.
+
+It never overwrites a file, and running it again shows what is already
+set up. `--dry-run` prints what it would write. Off the cluster, use it
+with `--cluster` and `--module-avail FILE`, where FILE is saved output of
+`module -t avail 2>&1`. The written files are a starting point:
+`--verify` shows whether the module names and flags work.
+
+By hand:
 
 ```bash
 git clone --recursive <this repo> glaux && cd glaux

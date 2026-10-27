@@ -818,8 +818,30 @@ def step_check(ctx, cluster):
     bench.cmd_list(argparse.Namespace(machine=have, verbose=False))
 
 
-def main(args):
-    ctx = Context(args)
+def step_verify(ctx):
+    """Offer `submit --verify` for the machines set up, and say what next."""
+    ui.heading("Verify")
+    have = [m for m in ctx.machines if os.path.exists(
+        os.path.join(bench.MACHINES, m + ".env"))]
+    names = " ".join(have or ctx.machines) or "<machine>"
+    cmd = "./bench.py submit %s --verify" % names
+    if have and ctx.which("sbatch") and ctx.confirm(
+            "Run `%s` now?  It first compiles every executable here, on "
+            "the login node, which takes a while." % cmd, False):
+        bench.cmd_submit(argparse.Namespace(
+            machine=have, bench=None, device=None, dry_run=ctx.dry_run,
+            build_mode=None, time=None, rebuild=False, no_build=False,
+            verify=True, profiler="none", profile_steps="last"))
+        ui.info("\nWhen the jobs finish:  ./bench.py collect --verify")
+        return
+    if have and not ctx.which("sbatch"):
+        ui.info("No sbatch here: run this on the cluster.")
+    ui.info("Next:\n  %s\n  ./bench.py collect --verify   (when the jobs "
+            "finish)" % cmd)
+
+
+def main(args, ctx=None):
+    ctx = ctx or Context(args)
     if not ctx.interactive and not ctx.dry_run:
         sys.exit("setup asks questions, so it needs a terminal.  Without one,"
                  " follow the quick start in README.md, or try --dry-run.")
@@ -829,3 +851,4 @@ def main(args):
     gpu = step_cluster_file(ctx, cluster)
     step_toolchains(ctx, cluster, gpu)
     step_check(ctx, cluster)
+    step_verify(ctx)
