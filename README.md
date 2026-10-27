@@ -47,7 +47,7 @@ runs/<machine>/<benchmark>/<YYYYmmdd-HHMMSS>/{job.sh, bench.json, <step>.log, <s
 ```
 
 `<machine>` is the env file's name without `.env`, e.g.
-`stellar-ai_Intel-OneAPI_IntelMPI`. The cluster name is the part before the
+`stellarai_Intel-OneAPI_IntelMPI`. The cluster name is the part before the
 first `_`.
 
 ## Quick start on a new cluster
