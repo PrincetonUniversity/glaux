@@ -26,6 +26,7 @@ import subprocess
 import sys
 
 import benchmarks
+import ui
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 MACHINES = os.path.join(REPO, "machines")
@@ -888,17 +889,19 @@ def print_table(rows):
     cols = ["step", "nodes", "ranks", "threads", "gpus", "cycles", "zcps",
             "zcps_per_rank", "efficiency", "s_per_cycle", "wall_s",
             "node_rss_gb", "rc"]
+    groups = []                 # [(title, rows)], one per run
     key = None
     for r in rows:
         k = (r["machine"], r["job"], r["run"])
         if k != key:
             key = k
             unit = "rank = per-GPU" if r["device"] == "gpu" else "rank"
-            print("\n%s  %s  run %s  job %s  (%s, per-%s rates)" % (
+            groups.append(("\n%s  %s  run %s  job %s  (%s, per-%s rates)" % (
                 r["machine"], r["bench"], r["run"], r["jobid"] or "-",
-                r["commit"] or "?", unit))
-            print("  " + "".join("%-14s" % c for c in cols))
-        print("  " + "".join("%-14s" % r[c] for c in cols))
+                r["commit"] or "?", unit), []))
+        groups[-1][1].append([r[c] for c in cols])
+    for title, group in groups:
+        ui.table(cols, group, title=title)
 
 
 def print_verify(rows):
@@ -917,8 +920,8 @@ def print_verify(rows):
         else:
             status = "FAIL"
         failures += status != "PASS"
-        print("  %-8s %-36s rc=%-4s cycles=%-4s %s" % (
-            status, r["label"], r["rc"], r["cycles"],
+        print("  %s %-36s rc=%-4s cycles=%-4s %s" % (
+            ui.status("%-8s" % status), r["label"], r["rc"], r["cycles"],
             "-> %s.log" % r["label"] if status == "FAIL" else ""))
     return failures
 

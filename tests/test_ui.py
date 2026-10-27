@@ -1,0 +1,140 @@
+"""Checks for ui.py (plain output and prompts) and repo-wide code rules.
+
+    python3 -m unittest discover tests
+    GLAUX_PLAIN=1 python3 -m unittest discover tests
+"""
+
+import ast
+import glob
+import io
+import os
+import re
+import sys
+import unittest
+from unittest import mock
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+
+import bench    # noqa: E402
+import ui       # noqa: E402
+
+PY_FILES = sorted(glob.glob(os.path.join(REPO, "*.py")) +
+                  glob.glob(os.path.join(REPO, "scripts", "*.py")) +
+                  glob.glob(os.path.join(REPO, "tests", "*.py")))
+
+
+def scripted(*answers):
+    """Patch ui's input() to return `answers` in turn, then raise EOFError."""
+    return mock.patch.object(ui, "_input",
+                             side_effect=list(answers) + [EOFError])
+
+
+def run(func, *args, **kwargs):
+    """(result, stdout) of a call."""
+    out = io.StringIO()
+    with mock.patch("sys.stdout", out):
+        result = func(*args, **kwargs)
+    return result, out.getvalue()
+
+
+class TestPlainOutput(unittest.TestCase):
+
+    def test_table(self):
+        _, out = run(ui.table, ["a", "bb"], [[1, "x"], ["long", ""]],
+                     title="T")
+        self.assertEqual(out, "T\n  a             bb            \n"
+                              "  1             x             \n"
+                              "  long                        \n")
+
+    def test_plain_when_asked_or_not_a_terminal(self):
+        with mock.patch.dict(os.environ, {"GLAUX_PLAIN": "1"}):
+            self.assertTrue(ui.plain())
+        with mock.patch("sys.stdout", io.StringIO()):
+            self.assertTrue(ui.plain())
+
+    def test_collect_table_format(self):
+        r = dict.fromkeys(["step", "nodes", "ranks", "threads", "gpus",
+                           "cycles", "zcps", "zcps_per_rank", "efficiency",
+                           "s_per_cycle", "wall_s", "node_rss_gb", "rc"], "")
+        r.update(machine="m_t", job="b", bench="b", run="r1", jobid="7",
+                 commit="abc", device="cpu", step="n001", rc=0)
+        with mock.patch.object(ui, "plain", return_value=True):
+            _, out = run(bench.print_table, [r, dict(r, step="n002")])
+        lines = out.split("\n")
+        self.assertEqual(lines[0], "")
+        self.assertEqual(lines[1], "m_t  b  run r1  job 7  (abc, per-rank rates)")
+        self.assertTrue(lines[2].startswith("  step          nodes         "))
+        # The %-14s columns bench.py has always printed.
+        self.assertEqual(lines[3], "  " + "".join(
+            "%-14s" % v for v in ["n001"] + [""] * 11 + [0]))
+        self.assertTrue(lines[4].startswith("  n002 "))
+
+
+class TestPrompts(unittest.TestCase):
+
+    def test_ask_default_and_answer(self):
+        with scripted("", "x"):
+            self.assertEqual(run(ui.ask, "Name", "d")[0], "d")
+            self.assertEqual(run(ui.ask, "Name", "d")[0], "x")
+
+    def test_ask_without_default_insists(self):
+        with scripted("", "", "y"):
+            self.assertEqual(run(ui.ask, "Name")[0], "y")
+
+    def test_end_of_input_exits(self):
+        with scripted():
+            with self.assertRaises(SystemExit):
+                run(ui.ask, "Name")
+
+    def test_confirm(self):
+        with scripted("", "maybe", "y", "no"):
+            self.assertTrue(run(ui.confirm, "Go?", True)[0])
+            self.assertTrue(run(ui.confirm, "Go?")[0])
+            self.assertFalse(run(ui.confirm, "Go?", True)[0])
+
+    def test_choose_by_number_label_or_default(self):
+        opts = [("vim", ["vim"]), ("nano", ["nano"]), "other"]
+        with scripted("2", "", "other", "9", "1"):
+            self.assertEqual(run(ui.choose, "Editor", opts)[0], ["nano"])
+            self.assertEqual(run(ui.choose, "Editor", opts, 2)[0], "other")
+            self.assertEqual(run(ui.choose, "Editor", opts)[0], "other")
+            value, out = run(ui.choose, "Editor", opts)
+            self.assertEqual(value, ["vim"])
+            self.assertIn("from 1 to 3", out)
+
+
+class TestCodeRules(unittest.TestCase):
+
+    @unittest.skipIf(sys.version_info < (3, 8), "needs ast feature_version")
+    def test_python_3_6_syntax(self):
+        # Login nodes may only have Python 3.6 (RHEL 8's system python3).
+        for path in PY_FILES:
+            with self.subTest(file=os.path.relpath(path, REPO)):
+                with open(path) as f:
+                    ast.parse(f.read(), path, feature_version=(3, 6))
+
+    def test_no_3_7_only_calls(self):
+        pattern = re.compile(r"capture_output\s*=|\btext\s*=\s*True|"
+                             r"removeprefix|removesuffix|dataclass")
+        for path in PY_FILES:
+            if os.path.basename(path) == "test_ui.py":
+                continue
+            with open(path) as f:
+                text = f.read()
+            with self.subTest(file=os.path.relpath(path, REPO)):
+                self.assertIsNone(pattern.search(text))
+
+    def test_only_ui_imports_optional_packages(self):
+        pattern = re.compile(r"^\s*(import|from)\s+(rich|questionary)\b",
+                             re.M)
+        for path in PY_FILES:
+            if os.path.basename(path) in ("ui.py", "test_ui.py"):
+                continue
+            with open(path) as f:
+                with self.subTest(file=os.path.relpath(path, REPO)):
+                    self.assertIsNone(pattern.search(f.read()))
+
+
+if __name__ == "__main__":
+    unittest.main()
