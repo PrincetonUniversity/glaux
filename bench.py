@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build, submit and collect Athena++ / AthenaK benchmarks on a Slurm cluster.
 
+    ./bench.py setup   [--dry-run]       (guided quick start)
     ./bench.py probe   stellarai
     ./bench.py list    stellarai_Intel-OneAPI_IntelMPI
     ./bench.py build   stellarai_Intel-OneAPI_IntelMPI [--build-mode job]
@@ -1149,6 +1150,14 @@ def cmd_collect(args):
               % (out, len(new), kept))
 
 
+def cmd_setup(args):
+    # setup_wizard imports bench: let it share this module when bench.py
+    # runs as a script, rather than loading a second copy.
+    sys.modules.setdefault("bench", sys.modules[__name__])
+    import setup_wizard
+    setup_wizard.main(args)
+
+
 def main():
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1165,6 +1174,19 @@ def main():
         sp.add_argument("--device", choices=["cpu", "gpu"])
         sp.add_argument("--dry-run", action="store_true",
                         help="write scripts but do not call sbatch/build")
+
+    sp = sub.add_parser("setup", aliases=["auto", "hand-hold"],
+                        help="guided quick start: user.ini, cluster and "
+                             "toolchain files, then a check")
+    sp.add_argument("--cluster", help="cluster name (default: inferred from "
+                                      "Slurm and the hostname)")
+    sp.add_argument("--module-avail", metavar="FILE",
+                    help="read `module -t avail` output from FILE instead "
+                         "of running it (e.g. to try setup off-cluster)")
+    sp.add_argument("--dry-run", action="store_true",
+                    help="show what would be written and run, and change "
+                         "nothing")
+    sp.set_defaults(func=cmd_setup)
 
     sp = sub.add_parser("list", help="show machines and benchmarks")
     sp.add_argument("machine", nargs="*")
