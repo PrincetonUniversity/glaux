@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Build, submit and collect Athena++ / AthenaK benchmarks on a Slurm cluster.
 
+    ./bench.py probe   stellarai
     ./bench.py list    stellarai_Intel-OneAPI_IntelMPI
     ./bench.py build   stellarai_Intel-OneAPI_IntelMPI [--build-mode job]
-    ./bench.py submit  stellarai_Intel-OneAPI_IntelMPI [--bench 'athena-*']
-    ./bench.py collect [--cluster stellarai]
+    ./bench.py submit  stellarai_Intel-OneAPI_IntelMPI [--verify] [--bench 'athena-*']
+    ./bench.py collect [--verify] [--cluster stellarai]
 
 A machine is named by its env file, machines/<cluster>_<toolchain>.env; the
 cluster settings come from machines/<cluster>.cluster.  Benchmarks are

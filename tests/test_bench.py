@@ -346,6 +346,13 @@ class TestUserConfig(unittest.TestCase):
         cl = self.cluster({"home.ini": "[slurm]\naccount = home\n"})
         self.assertEqual(cl.get("account"), "home")
 
+    def test_example_user_file_sets_no_placeholders(self):
+        cfg = bench.read_ini(os.path.join(REPO, "user.ini.example"))
+        for sec in cfg.sections():
+            for key, value in cfg[sec].items():
+                with self.subTest(section=sec, key=key):
+                    self.assertNotIn("<", value)
+
     def test_committed_cluster_files_hold_no_personal_settings(self):
         for path in glob.glob(os.path.join(REPO, "machines", "*.cluster")):
             cfg = bench.read_ini(path)

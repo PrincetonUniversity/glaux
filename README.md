@@ -42,18 +42,23 @@ glaux/
 Inside `builds/` and `runs/`:
 
 ```
-builds/<machine>/<code>-<variant>/{athena, build_info.txt, build-<jobid>.out}
-runs/<machine>/<benchmark>/<YYYYmmdd-HHMMSS>/{job.sh, bench.json, <step>.log, <step>.time, slurm-<jobid>.out}
+builds/<machine>/<code>-<variant>/{athena, BUILD_OK, build_info.txt, build.log}
+    (build_mode = job: build.sh, build_jobid and build-<jobid>.out instead of build.log)
+runs/<machine>/<benchmark>/<YYYYmmdd-HHMMSS>/{job.sh, bench.json, build_info.*.txt,
+    <step>/, <step>.log, <step>.time, sacct.txt, slurm-<jobid>.out}
+runs/<machine>/arrays/<YYYYmmdd-HHMMSS>/bench-<device>-<nodes>n-<i>.sh   (job arrays)
 ```
 
 `<machine>` is the env file's name without `.env`, e.g.
 `stellarai_Intel-OneAPI_IntelMPI`. The cluster name is the part before the
-first `_`.
+first `_`, so it cannot contain `_` itself, and `machines/<cluster>.cluster`
+must exist for every env file.
 
 ## Quick start on a new cluster
 
 ```bash
 git clone --recursive <this repo> glaux && cd glaux
+# (an existing clone without the codes: git submodule update --init --recursive)
 
 # 1. Your settings (once), then the cluster and at least one toolchain
 cp user.ini.example user.ini                                 # edit: account, mail_user
@@ -66,7 +71,9 @@ cp machines/TEMPLATE.env     machines/della_GCC-13_OpenMPI.env  # edit: modules,
 ./bench.py list della_GCC-13_OpenMPI
 
 # 3. Quick check: build, then run every executable on a tiny mesh for
-#    exactly 1 cycle (one short, small job per device), and report PASS/FAIL
+#    exactly 1 cycle (one short, small job per device), and report PASS/FAIL.
+#    With build_mode = login (the default) every executable is compiled
+#    here first, which takes a while.
 ./bench.py submit della_GCC-13_OpenMPI --verify
 ./bench.py collect --verify
 

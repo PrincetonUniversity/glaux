@@ -18,9 +18,10 @@ mail_user = you@example.edu
 
 # For one cluster: "[<cluster> slurm]" and "[<cluster> paths]".  Any [slurm]
 # key of the .cluster file can be set, e.g. a debug QOS for --verify jobs.
-[della slurm]
-account      = <slurm-account>
+# Uncomment and fill in; an unedited copy must not send a placeholder to sbatch.
+# [della slurm]
+# account      = <slurm-account>
 # verify_extra = --qos=test
 
-[della paths]
+# [della paths]
 # run_root = /scratch/gpfs/$USER/glaux/runs
