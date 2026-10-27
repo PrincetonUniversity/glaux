@@ -10,6 +10,7 @@ touches the outside world (environment, `which`, subprocesses, answers).
 """
 
 import argparse
+import collections
 import os
 import re
 import shlex
@@ -250,6 +251,187 @@ def cluster_problems(path):
 
 
 # --------------------------------------------------------------------------
+# Modules and toolchains
+# --------------------------------------------------------------------------
+Module = collections.namedtuple("Module", "full family middle version default")
+
+MODULE_NAME = re.compile(r"^[A-Za-z0-9][\w.+-]*(/[\w.+-]+)+$")
+# Markers after a name, attached or not: (D), (L,D), (default), <aliases>.
+MARKER = re.compile(r"\(([\w,]+)\)$|<[^>]*>$")
+
+
+def parse_module_avail(text):
+    """[Module] from `module avail` or `module -t avail` output, Lmod or
+    Tcl Environment Modules, in either column or terse format.  Headers,
+    footers and names without a '/' are skipped; each module is listed
+    once, default if any listing marked it (D) or (default)."""
+    found = collections.OrderedDict()
+    last = None
+    for token in text.split():
+        default = False
+        while True:
+            m = MARKER.search(token)
+            if not m:
+                break
+            flags = (m.group(1) or "").split(",")
+            default |= "D" in flags or "default" in flags
+            token = token[:m.start()]
+        if not token:                       # a marker on its own
+            if default and last:
+                found[last] = found[last]._replace(default=True)
+            continue
+        if not MODULE_NAME.match(token):
+            last = None
+            continue
+        parts = token.split("/")
+        old = found.get(token)
+        found[token] = Module(token, parts[0], tuple(parts[1:-1]), parts[-1],
+                              default or bool(old and old.default))
+        last = token
+    return list(found.values())
+
+
+def version_key(version):
+    """Sort key for versions such as 2021.15, 4.1.6 or 12.6."""
+    return [(0, int(x), "") if x.isdigit() else (1, 0, x)
+            for x in re.split(r"[.\-_]", version)]
+
+
+def best(modules):
+    """The default module, else the highest version, or None."""
+    return max(modules, key=lambda m: (m.default, version_key(m.version)),
+               default=None)
+
+
+MPI_FAMILIES = collections.OrderedDict([("openmpi", "OpenMPI"),
+                                        ("intel-mpi", "IntelMPI")])
+
+
+def mpi_modules(modules):
+    """MPI modules (PRC names them <mpi>/<compiler>/<version>), defaults
+    first, then by MPI, compiler and newest version."""
+    mpis = [m for m in modules if m.family in MPI_FAMILIES]
+    return sorted(mpis, key=lambda m: (
+        not m.default, list(MPI_FAMILIES).index(m.family), m.middle,
+        [(-a, -b, c) for a, b, c in version_key(m.version)]))
+
+
+# Compiler (the part of an MPI module name after the first '/') ->
+# (label for machine names, C++ compiler for Athena++'s configure.py).
+COMPILERS = {"gcc": ("GCC", "g++"), "oneapi": ("Intel-OneAPI", "icpx"),
+             "intel": ("Intel-OneAPI", "icpx"), "nvhpc": ("NVHPC", "nvc++"),
+             "aocc": ("AOCC", "clang++"), "clang": ("Clang", "clang++")}
+
+# GPU type from sinfo's GRES -> Kokkos architecture.
+KOKKOS_ARCH = {"v100": "VOLTA70", "a100": "AMPERE80", "h100": "HOPPER90",
+               "h200": "HOPPER90", "gh200": "HOPPER90", "l40s": "ADA89",
+               "b200": "BLACKWELL100", "mi250": "AMD_GFX90A",
+               "mi250x": "AMD_GFX90A", "mi300a": "AMD_GFX942"}
+
+
+def kokkos_arch(gpu_type):
+    """Kokkos arch for a GPU type such as "h100", or None if unknown."""
+    return KOKKOS_ARCH.get((gpu_type or "").lower())
+
+
+Toolchain = collections.namedtuple(
+    "Toolchain", "name modules compiler cxx mpicxx hdf5 cuda")
+
+
+def compiler_of(mpi):
+    """The compiler an MPI module was built with: 'gcc', 'oneapi', ... or
+    None if its name doesn't say."""
+    return mpi.middle[0].split("-")[0].lower() if mpi.middle else None
+
+
+def toolchain(mpi, modules, compiler=None):
+    """The toolchain an MPI module implies: modules to load (compiler,
+    MPI, matching HDF5) and the compiler commands.  `compiler` overrides
+    compiler_of(mpi).  The system gcc needs no module."""
+    comp = compiler or compiler_of(mpi) or "gcc"
+    label, cxx = COMPILERS.get(comp, (comp.upper(), "g++"))
+    load = []
+    if comp in ("oneapi", "intel"):
+        oneapi = best([m for m in modules if m.family == "intel-oneapi"])
+        if oneapi:
+            load.append(oneapi.full)
+        same = [m for m in modules if m.family == "intel" and oneapi
+                and m.version == oneapi.version]
+        intel = best(same or [m for m in modules if m.family == "intel"])
+        if intel:
+            load.append(intel.full)
+    elif comp != "gcc":
+        own = best([m for m in modules if m.family == comp])
+        if own:
+            load.append(own.full)
+    load.append(mpi.full)
+    # mpicxx of Intel MPI wraps g++; mpiicpx wraps icpx.
+    mpicxx = "mpiicpx" if mpi.family == "intel-mpi" and cxx == "icpx" \
+        else "mpicxx"
+    # HDF5 built with this compiler and MPI, e.g. hdf5/oneapi-2024.2/
+    # intel-mpi/1.14.4; one naming this MPI's version first.
+    hdf5 = [m for m in modules if m.family == "hdf5"
+            and any(p.startswith(mpi.family) for p in m.middle)
+            and any(p.startswith(comp) and not p.startswith(mpi.family)
+                    for p in m.middle)]
+    hdf5 = max(hdf5, default=None, key=lambda m: (
+        any(p.endswith("-" + mpi.version) for p in m.middle), m.default,
+        version_key(m.version)))
+    if hdf5:
+        load.append(hdf5.full)
+    return Toolchain("%s_%s" % (label, MPI_FAMILIES[mpi.family]), load, comp,
+                     cxx, mpicxx, bool(hdf5), None)
+
+
+def cuda_module(modules):
+    return best([m for m in modules if m.family in ("cudatoolkit", "cuda")])
+
+
+def with_cuda(tc, cuda, arch):
+    """`tc` plus a CUDA module and Kokkos arch for AthenaK GPU builds."""
+    label, mpi = tc.name.split("_", 1)
+    return tc._replace(name="%s-CUDA_%s" % (label, mpi),
+                       modules=tc.modules + [cuda.full], cuda=arch)
+
+
+def env_file_text(template, machine, tc):
+    """TEMPLATE.env filled in for a toolchain."""
+    header = ("# Toolchain %s: written by `bench.py setup` from `module "
+              "avail`.\n# Check it with ./bench.py submit %s --verify."
+              % (tc.name, machine))
+    text = re.sub(r"(?s)\A#!/usr/bin/env bash\n.*?\n\n",
+                  "#!/usr/bin/env bash\n%s\n\n" % header, template)
+    loads = "".join("module load %s\n" % m for m in tc.modules)
+    text = text.replace("# module load <compiler> <mpi> <hdf5> <cuda> ...\n",
+                        loads or "# module load ...\n")
+    athena = "--cxx=%s" % tc.cxx
+    if tc.mpicxx != "mpicxx":
+        athena += " --mpiccmd=%s" % tc.mpicxx
+    cpu = ("-DCMAKE_CXX_COMPILER=%s -DAthena_ENABLE_MPI=ON "
+           "-DKokkos_ARCH_NATIVE=ON" % tc.mpicxx)
+    values = {"ATHENA_CONFIGURE_FLAGS": athena,
+              "ATHENA_HDF5_FLAGS": "-hdf5 --hdf5_path=${HDF5DIR:-} "
+                                   "--lib_path=${HDF5DIR:-}/lib64"
+                                   if tc.hdf5 else "",
+              "ATHENAK_CPU_CMAKE_FLAGS": cpu, "ATHENAK_GPU_CMAKE_FLAGS": ""}
+    if tc.cuda:
+        values["ATHENAK_GPU_CMAKE_FLAGS"] = (
+            "-DCMAKE_CXX_COMPILER=@ATHENAK@/kokkos/bin/nvcc_wrapper "
+            "-DAthena_ENABLE_MPI=ON -DKokkos_ENABLE_CUDA=ON "
+            "-DKokkos_ARCH_%s=ON" % tc.cuda)
+    for name, value in values.items():
+        text = re.sub(r'(?m)^export %s=".*?"' % name,
+                      lambda m: 'export %s="%s"' % (name, value), text)
+    if tc.cuda:
+        text = re.sub(r'(?m)^(export ATHENAK_GPU_CMAKE_FLAGS=.*\n)',
+                      lambda m: m.group(1) + "# nvcc_wrapper calls the MPI "
+                      "compiler wrapper as its host compiler.\n"
+                      "export NVCC_WRAPPER_DEFAULT_COMPILER=%s\n" % tc.mpicxx,
+                      text)
+    return text
+
+
+# --------------------------------------------------------------------------
 # Interactive steps
 # --------------------------------------------------------------------------
 def run_cmd(argv, timeout=60):
@@ -310,7 +492,8 @@ class Context:
     def choose(self, prompt, options, default=0):
         if not self.interactive:
             o = options[default]
-            ui.info("%s: %s" % (prompt, o[0] if isinstance(o, tuple) else o))
+            ui.info("%s: %s" % (prompt.rstrip(":"),
+                                o[0] if isinstance(o, tuple) else o))
             return o[1] if isinstance(o, tuple) else o
         return ui.choose(prompt, options, default)
 
@@ -488,6 +671,112 @@ def step_cluster_file(ctx, cluster):
     return {"gpus": gpus, "type": gpu_type}
 
 
+def read_modules(ctx):
+    """[Module] from --module-avail FILE or `module -t avail` ([] if there
+    is no module command)."""
+    if ctx.module_avail:
+        with open(ctx.module_avail) as f:
+            return parse_module_avail(f.read())
+    rc, out = ctx.run(["bash", "-lc", "module -t avail 2>&1"], timeout=120)
+    modules = parse_module_avail(out) if rc == 0 else []
+    if not modules:
+        ui.warn("`module -t avail` found no modules%s" % (
+            ": %s" % out.strip().splitlines()[-1] if out.strip() else ""))
+    return modules
+
+
+def env_problems(path):
+    """What is wrong with an env file: bash syntax, or no build flags."""
+    rc, out = run_cmd(["bash", "-n", path])
+    if rc:
+        return ["%s: %s" % (path, out.strip())]
+    flags = bench.read_env_vars(path, ("ATHENA_CONFIGURE_FLAGS",
+                                       "ATHENAK_CPU_CMAKE_FLAGS",
+                                       "ATHENAK_GPU_CMAKE_FLAGS"))
+    if not any(flags.values()):
+        return ["%s sets no build flags, so nothing would be built" % path]
+    return []
+
+
+def pick_toolchain(ctx, modules, gpu):
+    """A Toolchain chosen from the MPI modules, or None for a bare
+    template."""
+    mpis = mpi_modules(modules)
+    if not mpis:
+        ui.info("No MPI modules found.")
+        return None
+    mpi = ctx.choose(
+        "MPI module (its name sets the compiler; * marks the default):",
+        [("%s%s" % (m.full, " (default)" if m.default else ""), m)
+         for m in mpis] + [("none of these: edit the template", None)])
+    if mpi is None:
+        return None
+    comp = compiler_of(mpi)
+    if comp is None:
+        comp = ctx.choose("%s doesn't name its compiler; which is it?"
+                          % mpi.full, sorted(COMPILERS))
+    tc = toolchain(mpi, modules, comp)
+    if comp == "gcc" and not ctx.which("g++"):
+        ui.warn("no g++ on PATH: add a gcc module to the env file")
+    cuda = cuda_module(modules)
+    if gpu["gpus"] and cuda and comp == "gcc" and ctx.confirm(
+            "Add AthenaK GPU builds with %s?" % cuda.full, True):
+        arch = kokkos_arch(gpu["type"])
+        if arch:
+            ui.info("GPU %s: Kokkos arch %s" % (gpu["type"], arch))
+        else:
+            arch = ctx.choose("Kokkos arch for %s GPUs:" % (
+                gpu["type"] or "these"),
+                sorted(set(KOKKOS_ARCH.values())))
+        tc = with_cuda(tc, cuda, arch)
+    elif gpu["gpus"] and comp != "gcc":
+        ui.info("GPU builds use nvcc_wrapper with GCC: pick a GCC MPI in "
+                "another round for them.")
+    return tc
+
+
+def step_toolchains(ctx, cluster, gpu):
+    """Write one or more machines/<cluster>_<toolchain>.env files."""
+    ui.heading("Toolchains")
+    have = [m for m in bench.known_machines()
+            if m.split("_", 1)[0] == cluster]
+    ctx.machines += have
+    if have:
+        ui.info("Existing: %s" % ", ".join(have))
+        if not ctx.confirm("Set up another toolchain?", False):
+            return
+    modules = None
+    while True:
+        if modules is None:
+            modules = read_modules(ctx)
+        tc = pick_toolchain(ctx, modules, gpu)
+        name = "%s_%s" % (cluster, tc.name if tc else "GCC_OpenMPI")
+        while True:
+            name = ctx.ask("Machine name", name)
+            path = os.path.join(bench.MACHINES, name + ".env")
+            if not name.startswith(cluster + "_") or "/" in name:
+                ui.warn("the name must start with %s_" % cluster)
+            elif os.path.exists(path):
+                what = ctx.choose("%s exists:" % os.path.relpath(
+                    path, bench.REPO), [("use it", "use"), ("edit it", "edit"),
+                                        ("pick another name", "rename")])
+                if what == "edit":
+                    ctx.edit(path, env_problems)
+                if what != "rename":
+                    break
+            else:
+                with open(os.path.join(bench.MACHINES, "TEMPLATE.env")) as f:
+                    template = f.read()
+                ctx.write(path, env_file_text(template, name, tc)
+                          if tc else template)
+                ctx.edit(path, env_problems)
+                break
+        if name not in ctx.machines:
+            ctx.machines.append(name)
+        if not ctx.confirm("Set up another toolchain?", False):
+            return
+
+
 def step_user_ini(ctx, cluster):
     ui.heading("Your settings (user.ini)")
     path = bench.user_config()
@@ -537,5 +826,6 @@ def main(args):
     step_submodules(ctx)
     cluster = choose_cluster(ctx)
     step_user_ini(ctx, cluster)
-    step_cluster_file(ctx, cluster)
+    gpu = step_cluster_file(ctx, cluster)
+    step_toolchains(ctx, cluster, gpu)
     step_check(ctx, cluster)
