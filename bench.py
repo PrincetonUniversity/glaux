@@ -951,21 +951,41 @@ def cmd_list(args):
         print()
 
 
-def node_shapes(sinfo_text):
-    """{(physical cores, GPUs): node count} from `sinfo -h -N -o '%N|%z|%G'`
-    (%z is sockets:cores:threads; %G is e.g. gpu:h100:4(S:0-1))."""
+# Per-node sinfo output: name, sockets:cores:threads, GRES, partition.
+SINFO_FORMAT = "%N|%z|%G|%P"
+
+
+def sinfo_cmd(partition=None):
+    cmd = ["sinfo", "-h", "-N", "-o", SINFO_FORMAT]
+    return cmd + ["-p", partition] if partition else cmd
+
+
+def sinfo_nodes(sinfo_text):
+    """{node: (physical cores, GPUs, GPU type, {partitions})} from
+    `sinfo -h -N -o SINFO_FORMAT` (or without the partition field).  %z is
+    sockets:cores:threads; %G is e.g. gpu:h100:4(S:0-1).  A node is listed
+    once per partition; the default partition ends with '*'."""
     nodes = {}
     for line in sinfo_text.splitlines():
         fields = line.strip().split("|")
-        if len(fields) != 3:
+        if len(fields) not in (3, 4):
             continue
-        name, sct, gres = fields
+        name, sct, gres = fields[:3]
         sockets, cores = sct.split(":")[:2]
-        gpus = sum(int(n) for n in re.findall(r"gpu(?::[^:,(]+)?:(\d+)", gres))
-        nodes[name] = (int(sockets) * int(cores), gpus)
+        gpus = re.findall(r"gpu(?::([^:,(]+))?:(\d+)", gres)
+        node = nodes.setdefault(name, (
+            int(sockets) * int(cores), sum(int(n) for _, n in gpus),
+            next((t for t, _ in gpus if t), ""), set()))
+        if len(fields) == 4:
+            node[3].add(fields[3])
+    return nodes
+
+
+def node_shapes(sinfo_text):
+    """{(physical cores, GPUs): node count} from sinfo_nodes."""
     shapes = {}
-    for shape in nodes.values():
-        shapes[shape] = shapes.get(shape, 0) + 1
+    for cores, gpus, _, _ in sinfo_nodes(sinfo_text).values():
+        shapes[(cores, gpus)] = shapes.get((cores, gpus), 0) + 1
     return shapes
 
 
@@ -981,9 +1001,7 @@ def cmd_probe(args):
             if device == "gpu" and not gpus:
                 continue
             part = cl.get("%s_partition" % device)
-            cmd = ["sinfo", "-h", "-N", "-o", "%N|%z|%G"]
-            if part:
-                cmd += ["-p", part]
+            cmd = sinfo_cmd(part)
             try:
                 text = subprocess.check_output(cmd, universal_newlines=True)
             except (OSError, subprocess.CalledProcessError) as e:
