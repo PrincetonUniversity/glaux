@@ -69,18 +69,31 @@ def user_config():
     return found[0] if found else None
 
 
+def known_clusters():
+    """Names of the machines/<cluster>.cluster files, TEMPLATE excluded."""
+    return sorted(os.path.basename(p)[:-len(".cluster")]
+                  for p in glob.glob(os.path.join(MACHINES, "*.cluster"))
+                  if os.path.basename(p) != "TEMPLATE.cluster")
+
+
+def known_machines():
+    """Names of the machines/<cluster>_<toolchain>.env files."""
+    return sorted(os.path.basename(p)[:-len(".env")]
+                  for p in glob.glob(os.path.join(MACHINES, "*.env"))
+                  if not os.path.basename(p).startswith("TEMPLATE"))
+
+
 class Cluster:
     def __init__(self, name):
+        if "_" in name:
+            sys.exit("Cluster names cannot contain '_' (%r): machine names "
+                     "are <cluster>_<toolchain>" % name)
         path = os.path.join(MACHINES, name + ".cluster")
         if not os.path.exists(path):
-            known = sorted(
-                os.path.basename(p)[:-len(".cluster")]
-                for p in glob.glob(os.path.join(MACHINES, "*.cluster"))
-                if not p.endswith("TEMPLATE.cluster"))
             sys.exit("Unknown cluster %r: missing %s\n"
                      "Available clusters: %s\n"
                      "(to add one, copy machines/TEMPLATE.cluster)"
-                     % (name, path, ", ".join(known) or "none"))
+                     % (name, path, ", ".join(known_clusters()) or "none"))
         cfg = read_ini(path)
         self.name = name
         slurm = dict(cfg["slurm"]) if cfg.has_section("slurm") else {}
@@ -131,7 +144,9 @@ class Machine:
         path = name if name.endswith(".env") else os.path.join(MACHINES,
                                                                name + ".env")
         if not os.path.exists(path):
-            sys.exit("No such machine file: %s" % path)
+            sys.exit("No such machine file: %s\nAvailable machines: %s\n"
+                     "(to add one, copy machines/TEMPLATE.env)"
+                     % (path, ", ".join(known_machines()) or "none"))
         self.env_file = os.path.abspath(path)
         self.name = os.path.basename(path)[:-len(".env")]
         if "_" not in self.name:
@@ -184,8 +199,7 @@ def read_env_vars(env_file, names):
 def machines_for(names):
     if names:
         return [Machine(n) for n in names]
-    return [Machine(p) for p in sorted(glob.glob(os.path.join(MACHINES, "*.env")))
-            if not os.path.basename(p).startswith("TEMPLATE")]
+    return [Machine(n) for n in known_machines()]
 
 
 # --------------------------------------------------------------------------
@@ -934,10 +948,7 @@ def node_shapes(sinfo_text):
 
 def cmd_probe(args):
     """Compare each cluster file's node sizes with what Slurm reports."""
-    names = args.cluster or [
-        os.path.basename(p)[:-len(".cluster")]
-        for p in sorted(glob.glob(os.path.join(MACHINES, "*.cluster")))
-        if not p.endswith("TEMPLATE.cluster")]
+    names = args.cluster or known_clusters()
     for name in names:
         cl = Cluster(name)
         print(cl.name)
@@ -1074,10 +1085,8 @@ def cmd_collect(args):
         run_roots = {Machine(n).cluster.run_root for n in args.machine}
     else:
         run_roots = {os.path.join(REPO, "runs")}
-        for path in glob.glob(os.path.join(MACHINES, "*.cluster")):
-            name = os.path.basename(path)[:-len(".cluster")]
-            if name != "TEMPLATE":
-                run_roots.add(Cluster(name).run_root)
+        for name in known_clusters():
+            run_roots.add(Cluster(name).run_root)
     if args.run_root:
         run_roots = {expand(args.run_root)}
     rows = []

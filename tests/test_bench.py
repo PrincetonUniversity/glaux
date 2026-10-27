@@ -347,6 +347,26 @@ class TestUserConfig(unittest.TestCase):
                     self.assertFalse(cfg.has_option("slurm", key))
 
 
+class TestNames(unittest.TestCase):
+
+    def test_known_clusters_and_machines_skip_templates(self):
+        self.assertNotIn("TEMPLATE", bench.known_clusters())
+        self.assertIn("tiger", bench.known_clusters())
+        self.assertIn("tiger_Intel-OneAPI_IntelMPI", bench.known_machines())
+        self.assertFalse([m for m in bench.known_machines()
+                          if m.startswith("TEMPLATE")])
+
+    def test_unknown_machine_lists_the_available_ones(self):
+        with self.assertRaises(SystemExit) as e:
+            bench.Machine("nosuch_x")
+        self.assertIn("tiger_Intel-OneAPI_IntelMPI", str(e.exception.code))
+
+    def test_cluster_names_cannot_contain_underscores(self):
+        with self.assertRaises(SystemExit) as e:
+            bench.Cluster("della_gpu")
+        self.assertIn("'_'", str(e.exception.code))
+
+
 SINFO = """\
 tiger-c001|2:56:1|(null)
 tiger-c002|2:56:1|(null)
