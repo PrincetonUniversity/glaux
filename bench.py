@@ -188,11 +188,22 @@ def read_env_vars(env_file, names):
     """Source the env file with a no-op `module` and read some variables.
 
     Only used to decide what can be built, so module loads are skipped.
+    Anything the file prints to stderr, or a failed `source`, is reported:
+    a broken env file would otherwise just leave every flag empty.
     """
-    script = 'module() { :; }; ml() { :; }; source "$1" >/dev/null 2>&1; '
+    script = 'module() { :; }; ml() { :; }; source "$1" >/dev/null; rc=$?; '
     script += "".join('printf "%%s\\0" "${%s:-}"; ' % n for n in names)
-    out = subprocess.check_output(["bash", "-c", script, "_", env_file],
-                                  universal_newlines=True)
+    script += "exit $rc"
+    p = subprocess.Popen(["bash", "-c", script, "_", env_file],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         universal_newlines=True)
+    out, err = p.communicate()
+    if p.returncode or err.strip():
+        print("WARNING: sourcing %s (with `module` disabled) %s:\n%s" % (
+            env_file, "failed (rc=%d)" % p.returncode if p.returncode
+            else "printed errors",
+            "".join("  " + line for line in err.strip().splitlines(True))),
+            file=sys.stderr)
     return dict(zip(names, out.split("\0")))
 
 

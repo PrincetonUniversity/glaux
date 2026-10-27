@@ -367,6 +367,45 @@ class TestNames(unittest.TestCase):
         self.assertIn("'_'", str(e.exception.code))
 
 
+class TestEnvFile(unittest.TestCase):
+
+    NAMES = ("ATHENA_CONFIGURE_FLAGS", "ATHENAK_GPU_CMAKE_FLAGS")
+
+    def read(self, text):
+        stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "c_t.env")
+            with open(path, "w") as f:
+                f.write(text)
+            with mock.patch("sys.stderr", stderr):
+                out = bench.read_env_vars(path, self.NAMES)
+        return out, stderr.getvalue()
+
+    def test_reads_variables_with_modules_disabled(self):
+        out, err = self.read('module load gcc\nexport ATHENA_CONFIGURE_FLAGS='
+                             '"--cxx=g++ -x"\necho loaded\n')
+        self.assertEqual(out, {"ATHENA_CONFIGURE_FLAGS": "--cxx=g++ -x",
+                               "ATHENAK_GPU_CMAKE_FLAGS": ""})
+        self.assertEqual(err, "")
+
+    def test_reports_errors_while_sourcing(self):
+        out, err = self.read('export ATHENA_CONFIGURE_FLAGS=a\nnosuchcommand\n')
+        self.assertEqual(out["ATHENA_CONFIGURE_FLAGS"], "a")
+        self.assertIn("WARNING", err)
+        self.assertIn("nosuchcommand", err)
+
+    def test_reports_syntax_errors(self):
+        out, err = self.read('export ATHENA_CONFIGURE_FLAGS="a\n')
+        self.assertIn("WARNING", err)
+
+    def test_committed_env_files_source_cleanly(self):
+        for name in bench.known_machines():
+            with self.subTest(machine=name):
+                with open(os.path.join(REPO, "machines", name + ".env")) as f:
+                    _, err = self.read(f.read())
+                self.assertEqual(err, "")
+
+
 SINFO = """\
 tiger-c001|2:56:1|(null)
 tiger-c002|2:56:1|(null)
