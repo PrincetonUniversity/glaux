@@ -1201,6 +1201,9 @@ def main():
     sp.add_argument("--module-avail", metavar="FILE",
                     help="read `module -t avail` output from FILE instead "
                          "of running it (e.g. to try setup off-cluster)")
+    sp.add_argument("--module-show", metavar="DIR",
+                    help="read `module show X` output from DIR/show-<X with "
+                         "/ as ->.txt instead of running it")
     sp.add_argument("--dry-run", action="store_true",
                     help="show what would be written and run, and change "
                          "nothing")

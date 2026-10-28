@@ -421,6 +421,68 @@ class TestModules(unittest.TestCase):
                          ["4.1.6", "4.1.10", "12.6", "2021.15"])
 
 
+DELLA_SHOW = os.path.join(FIXTURES, "della")
+
+# SYNTHETIC Lmod `module show` output.
+LMOD_SHOW = """\
+----------------------------------------------------------------------------
+   /apps/modulefiles/Core/intel-oneapi/2024.2.lua:
+----------------------------------------------------------------------------
+whatis("Name: Intel oneAPI")
+load("intel-tbb/2021.13")
+depends_on("intel-rt/2024.2", "intel-tbb/2021.13")
+always_load("x/1")
+prereq("y/1", "y/2")
+setenv("CMPLR_ROOT","/opt/intel/oneapi/compiler/2024.2")
+"""
+
+
+class TestModuleShow(unittest.TestCase):
+
+    def test_della_tcl(self):
+        with open(os.path.join(DELLA_SHOW,
+                               "show-intel-oneapi-2024.2.txt")) as f:
+            self.assertEqual(sw.parse_module_show(f.read()),
+                             ["intel-tbb/2021.13", "intel-rt/2024.2"])
+
+    def test_tcl_prereq_and_several_names(self):
+        self.assertEqual(sw.parse_module_show(
+            "module load a/1 b/2\nprereq c/1 c/2\nmodule add a/1\n"
+            "module-whatis {module load z}\n"), ["a/1", "b/2", "c/1"])
+
+    def test_synthetic_lmod(self):
+        self.assertEqual(sw.parse_module_show(LMOD_SHOW), [
+            "intel-tbb/2021.13", "intel-rt/2024.2", "x/1", "y/1"])
+
+    def test_dependencies_come_first_and_once(self):
+        mods = della_modules()
+        mpi = [m for m in mods if m.full == "intel-mpi/oneapi/2021.13"][0]
+        with open(os.path.join(DELLA_SHOW,
+                               "show-intel-oneapi-2024.2.txt")) as f:
+            shown = {"intel-oneapi/2024.2": sw.parse_module_show(f.read()),
+                     "intel/2024.2": ["intel-oneapi/2024.2",
+                                      "intel-rt/2024.2"]}
+        tc = sw.toolchain(mpi, mods, deps=shown.get)
+        self.assertEqual(tc.modules, [
+            "intel-tbb/2021.13", "intel-rt/2024.2", "intel-oneapi/2024.2",
+            "intel/2024.2", "intel-mpi/oneapi/2021.13",
+            "hdf5/oneapi-2024.2/intel-mpi/1.14.4"])
+        self.assertEqual(tc.unchecked, [])
+
+    def test_unknown_dependencies_are_noted_in_the_env_file(self):
+        mods = della_modules()
+        mpi = [m for m in mods if m.full == "intel-mpi/oneapi/2021.13"][0]
+        tc = sw.toolchain(mpi, mods)
+        self.assertEqual(tc.unchecked, ONEAPI)
+        with open(os.path.join(REPO, "machines", "TEMPLATE.env")) as f:
+            text = sw.env_file_text(f.read(), "x_y", tc)
+        self.assertIn("# Dependencies of intel-oneapi/2024.2 not checked "
+                      "(module show unavailable)\n", text)
+        # The system gcc has no module, so nothing to check.
+        mpi = [m for m in mods if m.full == "openmpi/gcc/4.1.6"][0]
+        self.assertEqual(sw.toolchain(mpi, mods).unchecked, [])
+
+
 class SetupCase(unittest.TestCase):
     """A scratch copy of machines/ and user.ini paths in a tempdir, with
     bench patched to use them."""
@@ -788,6 +850,51 @@ class TestWholeSetup(SetupCase):
         ctx.interactive = False
         with self.assertRaises(SystemExit):
             sw.main(types.SimpleNamespace(), ctx)
+
+
+class TestModuleShowStep(SetupCase):
+
+    def test_module_show_dir(self):
+        # MPI 5 (intel-mpi/oneapi); name; no editor; no more
+        ctx = self.context(["5", "", "n", ""], module_avail=DELLA_TERSE)
+        ctx.module_show = DELLA_SHOW
+        with quiet():
+            sw.step_toolchains(ctx, "della", {"gpus": 0, "type": ""})
+        with open(os.path.join(self.machines,
+                               "della_Intel-OneAPI_IntelMPI-2021.13.env")) as f:
+            text = f.read()
+        self.assertIn("module load intel-tbb/2021.13\n"
+                      "module load intel-rt/2024.2\n"
+                      "module load intel-oneapi/2024.2\n"
+                      "module load intel/2024.2\n", text)
+        # No show-intel-2024.2.txt in the fixtures.
+        self.assertIn("# Dependencies of intel/2024.2 not checked", text)
+        self.assertNotIn("# Dependencies of intel-oneapi/2024.2", text)
+
+    def test_runs_module_show_on_the_cluster(self):
+        with open(DELLA_TERSE) as f:
+            avail = f.read()
+        with open(os.path.join(DELLA_SHOW,
+                               "show-intel-oneapi-2024.2.txt")) as f:
+            show = f.read()
+        calls = []
+
+        def run(argv, timeout=60):
+            calls.append(argv[-1])
+            if argv[-1] == "module -t avail 2>&1":
+                return 0, avail
+            if argv[-1] == "module show intel-oneapi/2024.2 2>&1":
+                return 0, show
+            return 0, "ERROR: Unable to locate a modulefile for 'x'\n"
+        ctx = self.context(["5", "", "n", ""], run=run)
+        with quiet():
+            sw.step_toolchains(ctx, "della", {"gpus": 0, "type": ""})
+        self.assertIn("module show intel/2024.2 2>&1", calls)
+        with open(os.path.join(self.machines,
+                               "della_Intel-OneAPI_IntelMPI-2021.13.env")) as f:
+            text = f.read()
+        self.assertIn("module load intel-tbb/2021.13\n", text)
+        self.assertIn("# Dependencies of intel/2024.2 not checked", text)
 
 
 if __name__ == "__main__":

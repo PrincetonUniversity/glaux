@@ -291,6 +291,31 @@ def parse_module_avail(text):
     return list(found.values())
 
 
+def parse_module_show(text):
+    """Modules that a modulefile loads, from `module show` output, in
+    order and once each: Tcl `module load X` (or `module add`) and
+    `prereq X` (the first of alternatives), and Lmod `load("X")`,
+    `depends_on("X")`, `always_load("X")` and `prereq("X")`."""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        m = re.match(r"module\s+(?:load|add)\s+(.+)$", line)
+        names = m.group(1).split() if m else []
+        m = re.match(r"prereq\s+(\S+)", line)
+        if m:
+            names = [m.group(1)]
+        m = re.match(r"(?:load|depends_on|always_load|prereq)\s*\((.*)\)",
+                     line)
+        if m:
+            names = re.findall(r"[\"']([^\"']+)[\"']", m.group(1))
+            if line.startswith("prereq"):
+                names = names[:1]
+        for name in names:
+            if not name.startswith("-") and name not in out:
+                out.append(name)
+    return out
+
+
 def version_key(version):
     """Sort key for versions such as 2021.15, 4.1.6 or 12.6."""
     return [(0, int(x), "") if x.isdigit() else (1, 0, x)
@@ -394,17 +419,34 @@ def matches(token, name, version):
     return tname == name and (not tver or not version or tver == version)
 
 
+# `unchecked`: compiler modules whose dependencies weren't looked up.
 Toolchain = collections.namedtuple(
-    "Toolchain", "name modules compiler cxx mpicxx hdf5 cuda arch")
+    "Toolchain", "name modules compiler cxx mpicxx hdf5 cuda arch unchecked")
 
 
-def toolchain(mpi, modules, compiler=None):
+def with_dependencies(compilers, deps):
+    """(modules, unchecked): each compiler module preceded by what it loads
+    itself, per deps(module) (a list, or None if unknown), once each."""
+    out, unchecked = [], []
+    for c in compilers:
+        found = deps(c) if deps else None
+        if found is None:
+            unchecked.append(c)
+        for m in (found or []) + [c]:
+            if m not in out:
+                out.append(m)
+    return out, unchecked
+
+
+def toolchain(mpi, modules, compiler=None, deps=None):
     """The toolchain an MPI module implies: modules to load (compiler,
     CUDA, MPI, matching HDF5) and the compiler commands.  `compiler`
     overrides the one in the module's name.  The system gcc needs no
     module.  A CUDA-aware MPI (openmpi/cuda-12.6/gcc/...) loads the same
     cudatoolkit version and makes a CUDA toolchain (Kokkos arch still to
-    be set)."""
+    be set).  deps(module) lists the modules a compiler module loads
+    itself (see parse_module_show); they are loaded explicitly before it.
+    Without `deps` they are left unchecked."""
     parts = mpi_parts(mpi)
     comp = compiler or parts.compiler or "gcc"
     label, cxx, intel_wrapper = COMPILERS.get(comp, (comp.upper(), "g++",
@@ -420,6 +462,7 @@ def toolchain(mpi, modules, compiler=None):
                          else ("gcc", "gcc-toolset"), parts.version)
         if own:
             load.append(own.full)
+    load, unchecked = with_dependencies(load, deps)
     cuda = None
     if parts.cuda:
         cuda = module_for(modules, ("cudatoolkit", "cuda"), parts.cuda)
@@ -447,7 +490,7 @@ def toolchain(mpi, modules, compiler=None):
                          MPI_FAMILIES[mpi.family],
                          re.sub(r"[^A-Za-z0-9.-]", "-", mpi.version))
     return Toolchain(name, load, comp, cxx, mpicxx, bool(hdf5),
-                     cuda.full if cuda else None, None)
+                     cuda.full if cuda else None, None, unchecked)
 
 
 def mpi_modules(modules, gpus=0):
@@ -497,6 +540,8 @@ def env_file_text(template, machine, tc):
     text = re.sub(r"(?s)\A#!/usr/bin/env bash\n.*?\n\n",
                   "#!/usr/bin/env bash\n%s\n\n" % header, template)
     loads = "".join("module load %s\n" % m for m in tc.modules)
+    loads += "".join("# Dependencies of %s not checked (module show "
+                     "unavailable)\n" % m for m in tc.unchecked)
     text = text.replace("# module load <compiler> <mpi> <hdf5> <cuda> ...\n",
                         loads or "# module load ...\n")
     athena = "--cxx=%s" % tc.cxx
@@ -556,6 +601,8 @@ class Context:
         self.dry_run = getattr(args, "dry_run", False)
         self.cluster = getattr(args, "cluster", None)
         self.module_avail = getattr(args, "module_avail", None)
+        self.module_show = getattr(args, "module_show", None)
+        self.shown = {}             # module -> its dependencies, or None
         self.env = os.environ if env is None else env
         self.which = which
         self.run = run
@@ -780,6 +827,28 @@ def read_modules(ctx):
     return modules
 
 
+def module_deps(ctx, name):
+    """What module `name` loads itself, from `module show` (or a file
+    show-<name with / as ->.txt in --module-show DIR); None if unknown,
+    e.g. off-cluster with --module-avail."""
+    if name in ctx.shown:
+        return ctx.shown[name]
+    text = None
+    if ctx.module_show:
+        path = os.path.join(ctx.module_show,
+                            "show-%s.txt" % name.replace("/", "-"))
+        if os.path.exists(path):
+            with open(path) as f:
+                text = f.read()
+    elif not ctx.module_avail:
+        rc, out = ctx.run(["bash", "-lc", "module show %s 2>&1"
+                           % shlex.quote(name)], timeout=60)
+        if rc == 0 and not re.search(r"(?m)^\s*ERROR", out):
+            text = out
+    ctx.shown[name] = parse_module_show(text) if text is not None else None
+    return ctx.shown[name]
+
+
 def env_problems(path):
     """What is wrong with an env file: bash syntax, or no build flags."""
     rc, out = run_cmd(["bash", "-n", path])
@@ -828,7 +897,8 @@ def pick_toolchain(ctx, modules, gpu):
     if comp is None:
         comp = ctx.choose("%s doesn't name its compiler; which is it?"
                           % mpi.full, list(COMPILERS))
-    tc = toolchain(mpi, modules, comp)
+    tc = toolchain(mpi, modules, comp,
+                   deps=lambda name: module_deps(ctx, name))
     if comp == "gcc" and not ctx.which("g++"):
         ui.warn("no g++ on PATH: add a gcc module to the env file")
     if tc.cuda:

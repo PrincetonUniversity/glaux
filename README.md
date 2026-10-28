@@ -79,7 +79,10 @@ each change:
 It never overwrites a file, and running it again shows what is already
 set up. `--dry-run` prints what it would write. Off the cluster, use it
 with `--cluster` and `--module-avail FILE`, where FILE is saved output of
-`module -t avail 2>&1`. The written files are a starting point:
+`module -t avail 2>&1`; add `--module-show DIR` with saved
+`module show <compiler> 2>&1` output as `DIR/show-<module with / as ->.txt`.
+Modules a compiler module loads itself are loaded explicitly in the env
+file; where `module show` wasn't available, a comment says so. The written files are a starting point:
 `--verify` shows whether the module names and flags work.
 
 By hand:
