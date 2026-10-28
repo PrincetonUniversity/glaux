@@ -1,0 +1,18 @@
+-------------------------------------------------------------------
+/usr/local/share/Modules/modulefiles/openmpi/cuda-12.6/gcc/4.1.6:
+
+module-whatis	{Sets up Open MPI-cuda126 gcc 4.1.6 in your environment}
+prepend-path	PATH /usr/local/openmpi/cuda-12.6/4.1.6/gcc/bin
+prepend-path	LD_LIBRARY_PATH /usr/local/openmpi/cuda-12.6/4.1.6/gcc/lib64
+prepend-path	MANPATH /usr/local/openmpi/cuda-12.6/4.1.6/gcc/man
+append-path	-d { } LOCAL_LDFLAGS -L/usr/local/openmpi/cuda-12.6/4.1.6/gcc/lib64
+append-path	-d { } LOCAL_INCLUDE -I/usr/local/openmpi/cuda-12.6/4.1.6/gcc/include
+append-path	-d { } LOCAL_CFLAGS -I/usr/local/openmpi/cuda-12.6/4.1.6/gcc/include
+append-path	-d { } LOCAL_FCFLAGS -I/usr/local/openmpi/cuda-12.6/4.1.6/gcc/include
+append-path	-d { } LOCAL_CXXFLAGS -I/usr/local/openmpi/cuda-12.6/4.1.6/gcc/include
+setenv		SLURM_MPI_TYPE pmix_v3
+setenv		MPIHOME /usr/local/openmpi/cuda-12.6/4.1.6/gcc
+setenv		MPI_HOME /usr/local/openmpi/cuda-12.6/4.1.6/gcc
+setenv		OPENMPI_HOME /usr/local/openmpi/cuda-12.6/4.1.6/gcc
+conflict	intel-mpi mvapich mpich openmpi openmpi-cuda
+-------------------------------------------------------------------

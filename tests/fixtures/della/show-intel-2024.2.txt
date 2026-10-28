@@ -1,0 +1,21 @@
+-------------------------------------------------------------------
+/opt/share/Modules/modulefiles/intel/2024.2:
+
+module-whatis	{Name: Intel® oneAPI DPC++/C++ Compiler}
+module-whatis	{Version: intel/2024.2*}
+module-whatis	{Description: Intel® oneAPI C/C++ and SYCL code compiler for CPUs, GPUs and FPGAs}
+module-whatis	{URL: https://www.intel.com/content/www/us/en/developer/tools/oneapi/dpc-compiler.html}
+module-whatis	{Dependencies: tbb compiler-rt oclfpga}
+module		load intel-tbb/2021.13
+module		load intel-rt/2024.2
+unsetenv	INTEL_TARGET_ARCH_IA32
+setenv		CMPLR_ROOT /opt/intel/oneapi/compiler/2024.2
+prepend-path	PATH /opt/intel/oneapi/compiler/2024.2/bin
+prepend-path	LIBRARY_PATH /opt/intel/oneapi/compiler/2024.2/lib
+append-path	OCL_ICD_FILENAMES /opt/intel/oneapi/compiler/2024.2/lib/libintelocl.so
+prepend-path	CMAKE_PREFIX_PATH /opt/intel/oneapi/compiler/2024.2
+prepend-path	DIAGUTIL_PATH /opt/intel/oneapi/compiler/2024.2/etc/compiler/sys_check/sys_check.sh
+prepend-path	PKG_CONFIG_PATH /opt/intel/oneapi/compiler/2024.2/lib/pkgconfig
+prepend-path	NLSPATH /opt/intel/oneapi/compiler/2024.2/lib/compiler/locale/%l_%t/%N
+prepend-path	MANPATH /opt/intel/oneapi/compiler/2024.2/share/man
+-------------------------------------------------------------------

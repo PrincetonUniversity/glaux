@@ -291,29 +291,42 @@ def parse_module_avail(text):
     return list(found.values())
 
 
+Shown = collections.namedtuple("Shown", "loads prereqs conflicts")
+
+
 def parse_module_show(text):
-    """Modules that a modulefile loads, from `module show` output, in
-    order and once each: Tcl `module load X` (or `module add`) and
-    `prereq X` (the first of alternatives), and Lmod `load("X")`,
-    `depends_on("X")`, `always_load("X")` and `prereq("X")`."""
-    out = []
+    """What a modulefile asks of others, from `module show` output, each
+    list in order and once: modules it loads itself (Tcl `module load` or
+    `module add`; Lmod load, depends_on, always_load), modules or bare
+    families that must be loaded first (`prereq`, the first of
+    alternatives), and families it can't be loaded with (`conflict`)."""
+    loads, prereqs, conflicts = [], [], []
     for line in text.splitlines():
         line = line.strip()
+        into, names = None, []
         m = re.match(r"module\s+(?:load|add)\s+(.+)$", line)
-        names = m.group(1).split() if m else []
-        m = re.match(r"prereq\s+(\S+)", line)
         if m:
-            names = [m.group(1)]
-        m = re.match(r"(?:load|depends_on|always_load|prereq)\s*\((.*)\)",
-                     line)
+            into, names = loads, m.group(1).split()
+        m = re.match(r"(prereq|conflict)\s+(.+)$", line)
         if m:
-            names = re.findall(r"[\"']([^\"']+)[\"']", m.group(1))
-            if line.startswith("prereq"):
-                names = names[:1]
+            into = prereqs if m.group(1) == "prereq" else conflicts
+            names = m.group(2).split()
+        m = re.match(r"(load|depends_on|always_load|prereq|conflict)"
+                     r"\s*\((.*)\)", line)
+        if m:
+            into = {"prereq": prereqs, "conflict": conflicts}.get(
+                m.group(1), loads)
+            names = re.findall(r"[\"']([^\"']+)[\"']", m.group(2))
+        if into is prereqs:
+            names = names[:1]
         for name in names:
-            if not name.startswith("-") and name not in out:
-                out.append(name)
-    return out
+            if not name.startswith("-") and name not in into:
+                into.append(name)
+    return Shown(loads, prereqs, conflicts)
+
+
+def family(name):
+    return name.split("/", 1)[0]
 
 
 def version_key(version):
@@ -419,23 +432,75 @@ def matches(token, name, version):
     return tname == name and (not tver or not version or tver == version)
 
 
-# `unchecked`: compiler modules whose dependencies weren't looked up.
+# `unchecked`: [(module, why)] for modules whose `module show` wasn't read.
 Toolchain = collections.namedtuple(
     "Toolchain", "name modules compiler cxx mpicxx hdf5 cuda arch unchecked")
 
+NO_MODULE_SHOW = "module show unavailable"
 
-def with_dependencies(compilers, deps):
-    """(modules, unchecked): each compiler module preceded by what it loads
-    itself, per deps(module) (a list, or None if unknown), once each."""
-    out, unchecked = [], []
-    for c in compilers:
-        found = deps(c) if deps else None
-        if found is None:
-            unchecked.append(c)
-        for m in (found or []) + [c]:
-            if m not in out:
-                out.append(m)
-    return out, unchecked
+
+def resolve_prereq(prereq, modules, planned, hint=None):
+    """The module a `prereq` means.  A bare family (prereq nvhpc) never
+    becomes `module load nvhpc`, which would load the default: it is the
+    version `hint` names (from the MPI's compiler token), else a module of
+    that family already planned, else the best one available."""
+    if "/" in prereq:
+        return prereq
+    if hint and hint[0] == prereq and hint[1]:
+        exact = module_for(modules, (prereq,), hint[1])
+        if exact and exact.version == hint[1]:
+            return exact.full
+    for name in planned:
+        if family(name) == prereq:
+            return name
+    found = best([m for m in modules if m.family == prereq])
+    return found.full if found else None
+
+
+def with_dependencies(planned, modules, deps, hint=None):
+    """(load list, unchecked, notes) for `planned` modules in order, each
+    preceded by its prereqs (resolved, and theirs in turn) and the modules
+    it loads itself, once each.  deps(module) is a Shown, or a string
+    saying why it is unknown; without `deps` nothing is checked."""
+    out, unchecked, notes = [], [], []
+
+    def add(name, query=True):
+        if name in out:
+            return
+        info = deps(name) if deps and query else (
+            NO_MODULE_SHOW if query else None)
+        if isinstance(info, str):
+            unchecked.append((name, info))
+        elif info:
+            for p in info.prereqs:
+                target = resolve_prereq(p, modules, out + planned, hint)
+                if target is None:
+                    notes.append("%s needs %s, which was not found"
+                                 % (name, p))
+                elif target != name:
+                    add(target)
+            for dep in info.loads:
+                add(dep, query=False)
+        out.append(name)
+
+    for name in planned:
+        add(name)
+    return out, unchecked, notes
+
+
+def load_conflicts(load, deps):
+    """[(a, b)]: modules in `load` whose `conflict` lines name another's
+    family.  A family conflicting with itself means one version at a
+    time, so only other modules of that family count."""
+    out = []
+    for a in load:
+        info = deps(a) if deps else None
+        if not isinstance(info, Shown):
+            continue
+        for b in load:
+            if b != a and family(b) in info.conflicts:
+                out.append((a, b))
+    return out
 
 
 def toolchain(mpi, modules, compiler=None, deps=None):
@@ -444,9 +509,9 @@ def toolchain(mpi, modules, compiler=None, deps=None):
     overrides the one in the module's name.  The system gcc needs no
     module.  A CUDA-aware MPI (openmpi/cuda-12.6/gcc/...) loads the same
     cudatoolkit version and makes a CUDA toolchain (Kokkos arch still to
-    be set).  deps(module) lists the modules a compiler module loads
-    itself (see parse_module_show); they are loaded explicitly before it.
-    Without `deps` they are left unchecked."""
+    be set).  deps(module) gives a module's `module show` (a Shown, or why
+    it is unknown); what each module loads or needs first is loaded
+    explicitly before it (see with_dependencies)."""
     parts = mpi_parts(mpi)
     comp = compiler or parts.compiler or "gcc"
     label, cxx, intel_wrapper = COMPILERS.get(comp, (comp.upper(), "g++",
@@ -462,11 +527,12 @@ def toolchain(mpi, modules, compiler=None, deps=None):
                          else ("gcc", "gcc-toolset"), parts.version)
         if own:
             load.append(own.full)
-    load, unchecked = with_dependencies(load, deps)
     cuda = None
     if parts.cuda:
         cuda = module_for(modules, ("cudatoolkit", "cuda"), parts.cuda)
         if cuda:
+            # After the compiler: nvhpc puts its own CUDA's nvcc on PATH,
+            # and the cudatoolkit's must come first.
             load.append(cuda.full)
             label += "-CUDA"
     load.append(mpi.full)
@@ -485,12 +551,15 @@ def toolchain(mpi, modules, compiler=None, deps=None):
                              for t in m.middle)])
     if hdf5:
         load.append(hdf5.full)
+    load, unchecked, notes = with_dependencies(
+        load, modules, deps, (parts.compiler, parts.version))
     # The MPI version tells toolchains with the same compiler apart.
     name = "%s_%s-%s" % (re.sub(r"[^A-Za-z0-9.-]", "-", label),
                          MPI_FAMILIES[mpi.family],
                          re.sub(r"[^A-Za-z0-9.-]", "-", mpi.version))
     return Toolchain(name, load, comp, cxx, mpicxx, bool(hdf5),
-                     cuda.full if cuda else None, None, unchecked)
+                     cuda.full if cuda else None, None, unchecked + [
+                         (n, "") for n in notes])
 
 
 def mpi_modules(modules, gpus=0):
@@ -540,8 +609,9 @@ def env_file_text(template, machine, tc):
     text = re.sub(r"(?s)\A#!/usr/bin/env bash\n.*?\n\n",
                   "#!/usr/bin/env bash\n%s\n\n" % header, template)
     loads = "".join("module load %s\n" % m for m in tc.modules)
-    loads += "".join("# Dependencies of %s not checked (module show "
-                     "unavailable)\n" % m for m in tc.unchecked)
+    loads += "".join(
+        "# Dependencies of %s not checked (%s)\n" % (m, why) if why
+        else "# %s\n" % m for m, why in tc.unchecked)
     text = text.replace("# module load <compiler> <mpi> <hdf5> <cuda> ...\n",
                         loads or "# module load ...\n")
     athena = "--cxx=%s" % tc.cxx
@@ -828,25 +898,32 @@ def read_modules(ctx):
 
 
 def module_deps(ctx, name):
-    """What module `name` loads itself, from `module show` (or a file
-    show-<name with / as ->.txt in --module-show DIR); None if unknown,
-    e.g. off-cluster with --module-avail."""
+    """`module show name` as a Shown, from the module command or a file
+    show-<name with / as ->.txt in --module-show DIR; or a string saying
+    why it is unknown."""
     if name in ctx.shown:
         return ctx.shown[name]
-    text = None
     if ctx.module_show:
         path = os.path.join(ctx.module_show,
                             "show-%s.txt" % name.replace("/", "-"))
         if os.path.exists(path):
             with open(path) as f:
-                text = f.read()
-    elif not ctx.module_avail:
+                result = parse_module_show(f.read())
+        else:
+            result = "no saved module show"
+    elif ctx.module_avail:
+        result = NO_MODULE_SHOW
+    else:
         rc, out = ctx.run(["bash", "-lc", "module show %s 2>&1"
                            % shlex.quote(name)], timeout=60)
-        if rc == 0 and not re.search(r"(?m)^\s*ERROR", out):
-            text = out
-    ctx.shown[name] = parse_module_show(text) if text is not None else None
-    return ctx.shown[name]
+        if rc in (124, 127):
+            result = NO_MODULE_SHOW
+        elif rc or re.search(r"(?m)^\s*ERROR", out):
+            result = "module show reported an error"
+        else:
+            result = parse_module_show(out)
+    ctx.shown[name] = result
+    return result
 
 
 def env_problems(path):
@@ -897,8 +974,10 @@ def pick_toolchain(ctx, modules, gpu):
     if comp is None:
         comp = ctx.choose("%s doesn't name its compiler; which is it?"
                           % mpi.full, list(COMPILERS))
-    tc = toolchain(mpi, modules, comp,
-                   deps=lambda name: module_deps(ctx, name))
+    deps = lambda name: module_deps(ctx, name)      # noqa: E731
+    tc = toolchain(mpi, modules, comp, deps=deps)
+    for a, b in load_conflicts(tc.modules, deps):
+        ui.warn("%s conflicts with %s: edit the env file" % (a, b))
     if comp == "gcc" and not ctx.which("g++"):
         ui.warn("no g++ on PATH: add a gcc module to the env file")
     if tc.cuda:

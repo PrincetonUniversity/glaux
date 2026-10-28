@@ -1,0 +1,19 @@
+-------------------------------------------------------------------
+/usr/local/share/Modules/modulefiles/cudatoolkit/12.6:
+
+module-whatis	{Sets up cudatoolkit126 12.6 in your environment}
+prepend-path	PATH /usr/local/cuda-12.6/bin
+prepend-path	LD_LIBRARY_PATH /usr/local/cuda-12.6/lib64
+prepend-path	LIBRARY_PATH /usr/local/cuda-12.6/lib64
+prepend-path	MANPATH /usr/local/cuda-12.6/doc/man
+append-path	-d { } LDFLAGS -L/usr/local/cuda-12.6/lib64
+append-path	-d { } INCLUDE -I/usr/local/cuda-12.6/include
+append-path	CPATH /usr/local/cuda-12.6/include
+append-path	-d { } FFLAGS -I/usr/local/cuda-12.6/include
+append-path	-d { } LOCAL_LDFLAGS -L/usr/local/cuda-12.6/lib64
+append-path	-d { } LOCAL_INCLUDE -I/usr/local/cuda-12.6/include
+append-path	-d { } LOCAL_CFLAGS -I/usr/local/cuda-12.6/include
+append-path	-d { } LOCAL_FFLAGS -I/usr/local/cuda-12.6/include
+append-path	-d { } LOCAL_CXXFLAGS -I/usr/local/cuda-12.6/include
+setenv		CUDA_HOME /usr/local/cuda-12.6
+-------------------------------------------------------------------

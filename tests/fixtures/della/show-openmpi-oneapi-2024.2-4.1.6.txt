@@ -1,0 +1,19 @@
+-------------------------------------------------------------------
+/usr/local/share/Modules/modulefiles/openmpi/oneapi-2024.2/4.1.6:
+
+module-whatis	{Sets up Open MPI oneapi-2024.2 4.1.6 in your environment}
+prepend-path	PATH /usr/local/openmpi/4.1.6/oneapi20242/bin
+prepend-path	LD_LIBRARY_PATH /usr/local/openmpi/4.1.6/oneapi20242/lib64
+prepend-path	MANPATH /usr/local/openmpi/4.1.6/oneapi20242/man
+append-path	-d { } LOCAL_LDFLAGS -L/usr/local/openmpi/4.1.6/oneapi20242/lib64
+append-path	-d { } LOCAL_INCLUDE -I/usr/local/openmpi/4.1.6/oneapi20242/include
+append-path	-d { } LOCAL_CFLAGS -I/usr/local/openmpi/4.1.6/oneapi20242/include
+append-path	-d { } LOCAL_FCFLAGS -I/usr/local/openmpi/4.1.6/oneapi20242/include
+append-path	-d { } LOCAL_CXXFLAGS -I/usr/local/openmpi/4.1.6/oneapi20242/include
+setenv		SLURM_MPI_TYPE pmix_v3
+setenv		MPIHOME /usr/local/openmpi/4.1.6/oneapi20242
+setenv		MPI_HOME /usr/local/openmpi/4.1.6/oneapi20242
+setenv		OPENMPI_HOME /usr/local/openmpi/4.1.6/oneapi20242
+conflict	intel-mpi mvapich mpich openmpi openmpi-cuda
+prereq		intel-oneapi
+-------------------------------------------------------------------

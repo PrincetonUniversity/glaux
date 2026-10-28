@@ -1,0 +1,38 @@
+-------------------------------------------------------------------
+/opt/share/Modules/modulefiles/nvhpc/24.11:
+
+module-whatis	{Sets up pu-nvhpc-24-11 24.11 in your environment}
+conflict	nvhpc
+conflict	nvhpc-hpcx
+conflict	nvhpc-nocompiler
+setenv		NVHPC /opt/nvidia/hpc_sdk
+setenv		NVHPC_ROOT /opt/nvidia/hpc_sdk/Linux_x86_64/24.11
+setenv		CC /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/bin/nvc
+setenv		CXX /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/bin/nvc++
+setenv		FC /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/bin/nvfortran
+setenv		F90 /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/bin/nvfortran
+setenv		F77 /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/bin/nvfortran
+setenv		CPP cpp
+prepend-path	PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/cuda/bin
+prepend-path	PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/bin
+prepend-path	PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/extras/qd/bin
+prepend-path	LD_LIBRARY_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/cuda/lib64
+prepend-path	LD_LIBRARY_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/extras/qd/lib
+prepend-path	LD_LIBRARY_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/lib
+prepend-path	LD_LIBRARY_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/math_libs/lib64
+prepend-path	LD_LIBRARY_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/comm_libs/nccl/lib
+prepend-path	LD_LIBRARY_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/comm_libs/nvshmem/lib
+prepend-path	CPATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/math_libs/include
+prepend-path	CPATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/comm_libs/nccl/include
+prepend-path	CPATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/comm_libs/nvshmem/include
+prepend-path	CPATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/extras/qd/include/qd
+prepend-path	C_INCLUDE_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/math_libs/include
+prepend-path	C_INCLUDE_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/comm_libs/nccl/include
+prepend-path	C_INCLUDE_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/comm_libs/nvshmem/include
+prepend-path	C_INCLUDE_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/extras/qd/include/qd
+prepend-path	CPLUS_INCLUDE_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/math_libs/include
+prepend-path	CPLUS_INCLUDE_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/comm_libs/nccl/include
+prepend-path	CPLUS_INCLUDE_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/comm_libs/nvshmem/include
+prepend-path	CPLUS_INCLUDE_PATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/extras/qd/include/qd
+prepend-path	MANPATH /opt/nvidia/hpc_sdk/Linux_x86_64/24.11/compilers/man
+-------------------------------------------------------------------

@@ -1,0 +1,19 @@
+-------------------------------------------------------------------
+/opt/share/Modules/modulefiles/intel-classic/2023.2.3:
+
+conflict	intel-classic32
+conflict	intel-classic
+module-whatis	{Configure for use with Intel 64-bit compiler(s).}
+unsetenv	INTEL_TARGET_ARCH_IA32
+setenv		CMPLR_ROOT /opt/intel/oneapi/compiler/2023.2.3
+module		load intel-mkl/2023.2.0
+  Load "debugger" to debug DPC++ applications with the gdb-oneapi debugger.
+  Load "dpl" for additional DPC++ APIs: https://github.com/oneapi-src/oneDPL
+append-path	OCL_ICD_FILENAMES /opt/intel/oneapi/compiler/2023.2.3/linux/lib/x64/libintelocl.so
+prepend-path	PATH /opt/intel/oneapi/compiler/2023.2.3/linux/bin
+prepend-path	PATH /opt/intel/oneapi/compiler/2023.2.3/linux/bin/intel64
+append-path	MANPATH /opt/intel/oneapi/compiler/2023.2.3/documentation/en/man/common
+prepend-path	CMAKE_PREFIX_PATH /opt/intel/oneapi/compiler/2023.2.3/linux/IntelDPCPP
+prepend-path	NLSPATH /opt/intel/oneapi/compiler/2023.2.3/linux/compiler/lib/intel64_lin/locale/%l_%t/%N
+prepend-path	DIAGUTIL_PATH /opt/intel/oneapi/compiler/2023.2.3/sys_check/sys_check.sh
+-------------------------------------------------------------------

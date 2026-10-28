@@ -1,0 +1,11 @@
+-------------------------------------------------------------------
+/opt/share/Modules/modulefiles/gcc-toolset/14:
+
+module-whatis	{Loads settings for the gcc-toolset-14}
+prepend-path	PATH /opt/rh/gcc-toolset-14/root/usr/bin
+prepend-path	MANPATH /opt/rh/gcc-toolset-14/root/usr/share/man
+prepend-path	INFOPATH /opt/rh/gcc-toolset-14/root/usr/share/info
+setenv		PCP_DIR /opt/rh/gcc-toolset-14/root
+prepend-path	LD_LIBRARY_PATH /opt/rh/gcc-toolset-14/root/usr/lib64:/opt/rh/gcc-toolset-14/root/usr/lib
+prepend-path	PKG_CONFIG_PATH /opt/rh/gcc-toolset-14/root/usr/lib64/pkgconfig
+-------------------------------------------------------------------

@@ -1,0 +1,30 @@
+-------------------------------------------------------------------
+/opt/share/Modules/modulefiles/intel-mpi/intel-classic/2021.13:
+
+module-whatis	{Name: Intel(R) MPI Library}
+module-whatis	{Version: intel-mpi/intel-classic/2021.13}
+module-whatis	{Description: Intel(R) MPI Library}
+module-whatis	{URL: https://www.intel.com/content/www/us/en/developer/tools/oneapi/mpi-library.html}
+module-whatis	{Dependencies: none}
+setenv		I_MPI_ROOT /opt/intel/oneapi/mpi/2021.13
+prepend-path	CLASSPATH /opt/intel/oneapi/mpi/2021.13/share/java/mpi.jar
+prepend-path	PATH /opt/intel/oneapi/mpi/2021.13/bin
+prepend-path	LD_LIBRARY_PATH /opt/intel/oneapi/mpi/2021.13/lib
+prepend-path	LIBRARY_PATH /opt/intel/oneapi/mpi/2021.13/lib
+prepend-path	CPATH /opt/intel/oneapi/mpi/2021.13/include
+prepend-path	MANPATH /opt/intel/oneapi/mpi/2021.13/share/man
+setenv		FI_PROVIDER_PATH /opt/intel/oneapi/mpi/2021.13/opt/mpi/libfabric/lib/prov:/usr/lib64/libfabric
+prepend-path	PATH /opt/intel/oneapi/mpi/2021.13/opt/mpi/libfabric/bin
+prepend-path	LD_LIBRARY_PATH /opt/intel/oneapi/mpi/2021.13/opt/mpi/libfabric/lib
+prepend-path	LIBRARY_PATH /opt/intel/oneapi/mpi/2021.13/opt/mpi/libfabric/lib
+setenv		I_MPI_PMI_LIBRARY /usr/lib64/libpmi2.so
+setenv		SLURM_MPI_TYPE pmi2
+setenv		I_MPI_HYDRA_BOOTSTRAP slurm
+setenv		MPICH_CC icc
+setenv		MPICH_CXX icpc
+setenv		MPICH_F77 ifort
+setenv		MPICH_F90 ifort
+setenv		MPICH_FC ifort
+prereq		intel-classic
+conflict	intel-mpi openmpi mpich mvapich
+-------------------------------------------------------------------

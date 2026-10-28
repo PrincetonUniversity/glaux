@@ -437,50 +437,163 @@ setenv("CMPLR_ROOT","/opt/intel/oneapi/compiler/2024.2")
 """
 
 
+def della_deps(name):
+    """`module show` from the della fixtures, as setup reads them."""
+    path = os.path.join(DELLA_SHOW, "show-%s.txt" % name.replace("/", "-"))
+    if not os.path.exists(path):
+        return "no saved module show"
+    with open(path) as f:
+        return sw.parse_module_show(f.read())
+
+
+def della_toolchain(mpi_name, deps=della_deps):
+    mods = della_modules()
+    mpi = [m for m in mods if m.full == mpi_name][0]
+    return sw.toolchain(mpi, mods, deps=deps)
+
+
+# Load lists from della's real `module show` output.
+DELLA_LOADS = {
+    "openmpi/cuda-12.9/nvhpc-25.5/4.1.8": [
+        "nvhpc/25.5", "cudatoolkit/12.9",
+        "openmpi/cuda-12.9/nvhpc-25.5/4.1.8"],
+    "openmpi/nvhpc-25.5/4.1.8": ["nvhpc/25.5", "openmpi/nvhpc-25.5/4.1.8"],
+    "openmpi/aocc-5.0.0/4.1.6": [
+        "gcc-toolset/14", "aocc/5.0.0", "openmpi/aocc-5.0.0/4.1.6",
+        "hdf5/aocc-5.0.0/openmpi-4.1.6/1.14.4"],
+    "intel-mpi/oneapi/2021.13": [
+        "intel-tbb/2021.13", "intel-rt/2024.2", "intel-oneapi/2024.2",
+        "intel/2024.2", "intel-mpi/oneapi/2021.13",
+        "hdf5/oneapi-2024.2/intel-mpi/1.14.4"],
+    "openmpi/oneapi-2024.2/4.1.6": [
+        "intel-tbb/2021.13", "intel-rt/2024.2", "intel-oneapi/2024.2",
+        "intel/2024.2", "openmpi/oneapi-2024.2/4.1.6",
+        "hdf5/oneapi-2024.2/openmpi-4.1.6/1.14.4"],
+    # intel-classic/2023.2.3 loads intel-mkl/2023.2.0 itself.
+    "intel-mpi/intel-classic/2021.13": [
+        "intel-mkl/2023.2.0", "intel-classic/2023.2.3",
+        "intel-mpi/intel-classic/2021.13"],
+    "openmpi/intel-classic-2023.2.3/4.1.6": [
+        "intel-mkl/2023.2.0", "intel-classic/2023.2.3",
+        "openmpi/intel-classic-2023.2.3/4.1.6"],
+    "openmpi/cuda-12.6/gcc/4.1.6": [
+        "cudatoolkit/12.6", "openmpi/cuda-12.6/gcc/4.1.6"],
+    "intel-mpi/gcc/2021.13": [
+        "intel-mpi/gcc/2021.13", "hdf5/gcc/intel-mpi/1.14.4"],
+}
+
+
 class TestModuleShow(unittest.TestCase):
 
     def test_della_tcl(self):
-        with open(os.path.join(DELLA_SHOW,
-                               "show-intel-oneapi-2024.2.txt")) as f:
-            self.assertEqual(sw.parse_module_show(f.read()),
-                             ["intel-tbb/2021.13", "intel-rt/2024.2"])
+        self.assertEqual(della_deps("intel-oneapi/2024.2"), (
+            ["intel-tbb/2021.13", "intel-rt/2024.2"], [], []))
+        self.assertEqual(della_deps("openmpi/cuda-12.9/nvhpc-25.5/4.1.8"), (
+            [], ["nvhpc"],
+            ["intel-mpi", "mvapich", "mpich", "openmpi", "openmpi-cuda"]))
+        self.assertEqual(della_deps("aocc/5.0.0").prereqs, ["gcc-toolset"])
+        self.assertEqual(della_deps("gcc/11").conflicts,
+                         ["gcc", "gcc-toolset"])
+        self.assertEqual(della_deps("intel-classic/2023.2.3"), (
+            ["intel-mkl/2023.2.0"], [],
+            ["intel-classic32", "intel-classic"]))
 
     def test_tcl_prereq_and_several_names(self):
         self.assertEqual(sw.parse_module_show(
             "module load a/1 b/2\nprereq c/1 c/2\nmodule add a/1\n"
-            "module-whatis {module load z}\n"), ["a/1", "b/2", "c/1"])
+            "module-whatis {module load z}\n"),
+            (["a/1", "b/2"], ["c/1"], []))
 
     def test_synthetic_lmod(self):
-        self.assertEqual(sw.parse_module_show(LMOD_SHOW), [
-            "intel-tbb/2021.13", "intel-rt/2024.2", "x/1", "y/1"])
+        self.assertEqual(sw.parse_module_show(LMOD_SHOW), (
+            ["intel-tbb/2021.13", "intel-rt/2024.2", "x/1"], ["y/1"], []))
+        self.assertEqual(sw.parse_module_show('conflict("a","b")\n'),
+                         ([], [], ["a", "b"]))
 
-    def test_dependencies_come_first_and_once(self):
-        mods = della_modules()
-        mpi = [m for m in mods if m.full == "intel-mpi/oneapi/2021.13"][0]
-        with open(os.path.join(DELLA_SHOW,
-                               "show-intel-oneapi-2024.2.txt")) as f:
-            shown = {"intel-oneapi/2024.2": sw.parse_module_show(f.read()),
-                     "intel/2024.2": ["intel-oneapi/2024.2",
-                                      "intel-rt/2024.2"]}
-        tc = sw.toolchain(mpi, mods, deps=shown.get)
-        self.assertEqual(tc.modules, [
-            "intel-tbb/2021.13", "intel-rt/2024.2", "intel-oneapi/2024.2",
-            "intel/2024.2", "intel-mpi/oneapi/2021.13",
-            "hdf5/oneapi-2024.2/intel-mpi/1.14.4"])
-        self.assertEqual(tc.unchecked, [])
+    def test_della_load_lists(self):
+        for mpi, want in DELLA_LOADS.items():
+            with self.subTest(mpi=mpi):
+                self.assertEqual(della_toolchain(mpi).modules, want)
 
-    def test_unknown_dependencies_are_noted_in_the_env_file(self):
+    def test_bare_prereq_takes_the_version_in_the_mpi_name(self):
+        # Not the best nvhpc (25.5): the one openmpi/nvhpc-24.11 names.
+        shown = {"openmpi/nvhpc-24.11/4.1.6": sw.Shown([], ["nvhpc"], [])}
+        tc = della_toolchain("openmpi/nvhpc-24.11/4.1.6",
+                             lambda n: shown.get(n, sw.Shown([], [], [])))
+        self.assertEqual(tc.modules, ["nvhpc/24.11",
+                                      "openmpi/nvhpc-24.11/4.1.6"])
+        # Without a version anywhere, the best of the family.
         mods = della_modules()
-        mpi = [m for m in mods if m.full == "intel-mpi/oneapi/2021.13"][0]
-        tc = sw.toolchain(mpi, mods)
-        self.assertEqual(tc.unchecked, ONEAPI)
+        self.assertEqual(sw.resolve_prereq("gcc-toolset", mods, []),
+                         "gcc-toolset/14")
+        self.assertEqual(sw.resolve_prereq("nvhpc", mods, ["nvhpc/24.11"]),
+                         "nvhpc/24.11")
+        self.assertIsNone(sw.resolve_prereq("nosuch", mods, []))
+
+    def test_prereqs_and_loads_come_first_once(self):
+        mpis = sw.mpi_modules(della_modules(), gpus=4)
+        for mpi in mpis:
+            tc = della_toolchain(mpi.full)
+            with self.subTest(mpi=mpi.full):
+                self.assertEqual(len(tc.modules), len(set(tc.modules)))
+                for i, name in enumerate(tc.modules):
+                    info = della_deps(name)
+                    if not isinstance(info, sw.Shown):
+                        continue
+                    for p in info.prereqs + info.loads:
+                        before = [sw.family(m) if "/" not in p else m
+                                  for m in tc.modules[:i]]
+                        self.assertIn(p, before)
+
+    def test_no_conflicts_in_any_load_list(self):
+        for mpi in sw.mpi_modules(della_modules(), gpus=4):
+            tc = della_toolchain(mpi.full)
+            with self.subTest(mpi=mpi.full):
+                self.assertEqual(sw.load_conflicts(tc.modules, della_deps),
+                                 [])
+                families = [sw.family(m) for m in tc.modules]
+                self.assertEqual(len(families), len(set(families)))
+        # The check itself: gcc/11 conflicts with gcc-toolset/14, and two
+        # MPIs with each other.
+        self.assertEqual(sw.load_conflicts(
+            ["gcc-toolset/14", "gcc/11"], della_deps),
+            [("gcc/11", "gcc-toolset/14")])
+        self.assertIn(("openmpi/gcc/4.1.6", "intel-mpi/gcc/2021.13"),
+                      sw.load_conflicts(["openmpi/gcc/4.1.6",
+                                         "intel-mpi/gcc/2021.13"],
+                                        della_deps))
+
+    def test_cudatoolkit_comes_after_the_compiler(self):
+        # nvhpc puts its own CUDA's bin on PATH; the cudatoolkit loaded
+        # after it must win.
+        self.assertIn("prepend-path\tPATH /opt/nvidia/hpc_sdk/Linux_x86_64/"
+                      "25.5/cuda/bin", open(os.path.join(
+                          DELLA_SHOW, "show-nvhpc-25.5.txt")).read())
+        for mpi in sw.mpi_modules(della_modules(), gpus=4):
+            tc = della_toolchain(mpi.full)
+            if not tc.cuda:
+                continue
+            with self.subTest(mpi=mpi.full):
+                i = tc.modules.index(tc.cuda)
+                self.assertFalse([m for m in tc.modules[i:]
+                                  if sw.family(m) in sw.COMPILERS
+                                  or sw.family(m) == "gcc-toolset"])
+                self.assertEqual(tc.modules[i + 1], mpi.full)
+
+    def test_unchecked_modules_are_noted_with_why(self):
+        tc = della_toolchain("intel-mpi/oneapi/2021.13", deps=None)
+        self.assertEqual(tc.unchecked[0],
+                         ("intel-oneapi/2024.2", "module show unavailable"))
         with open(os.path.join(REPO, "machines", "TEMPLATE.env")) as f:
             text = sw.env_file_text(f.read(), "x_y", tc)
         self.assertIn("# Dependencies of intel-oneapi/2024.2 not checked "
                       "(module show unavailable)\n", text)
-        # The system gcc has no module, so nothing to check.
-        mpi = [m for m in mods if m.full == "openmpi/gcc/4.1.6"][0]
-        self.assertEqual(sw.toolchain(mpi, mods).unchecked, [])
+        tc = della_toolchain("openmpi/aocc-5.0.0/4.1.6",
+                             lambda n: "module show reported an error")
+        with open(os.path.join(REPO, "machines", "TEMPLATE.env")) as f:
+            text = sw.env_file_text(f.read(), "x_y", tc)
+        self.assertIn("# Dependencies of aocc/5.0.0 not checked (module "
+                      "show reported an error)\n", text)
 
 
 class SetupCase(unittest.TestCase):
@@ -855,46 +968,50 @@ class TestWholeSetup(SetupCase):
 class TestModuleShowStep(SetupCase):
 
     def test_module_show_dir(self):
-        # MPI 5 (intel-mpi/oneapi); name; no editor; no more
-        ctx = self.context(["5", "", "n", ""], module_avail=DELLA_TERSE)
+        # MPI 3 (openmpi/aocc); name; no editor; no more
+        ctx = self.context(["3", "", "n", ""], module_avail=DELLA_TERSE)
         ctx.module_show = DELLA_SHOW
         with quiet():
             sw.step_toolchains(ctx, "della", {"gpus": 0, "type": ""})
         with open(os.path.join(self.machines,
-                               "della_Intel-OneAPI_IntelMPI-2021.13.env")) as f:
+                               "della_AOCC_OpenMPI-4.1.6.env")) as f:
             text = f.read()
-        self.assertIn("module load intel-tbb/2021.13\n"
-                      "module load intel-rt/2024.2\n"
-                      "module load intel-oneapi/2024.2\n"
-                      "module load intel/2024.2\n", text)
-        # No show-intel-2024.2.txt in the fixtures.
-        self.assertIn("# Dependencies of intel/2024.2 not checked", text)
-        self.assertNotIn("# Dependencies of intel-oneapi/2024.2", text)
+        self.assertIn("module load gcc-toolset/14\nmodule load aocc/5.0.0\n"
+                      "module load openmpi/aocc-5.0.0/4.1.6\n", text)
+        self.assertIn("# Dependencies of hdf5/aocc-5.0.0/openmpi-4.1.6/"
+                      "1.14.4 not checked (no saved module show)", text)
+        self.assertNotIn("# Dependencies of aocc", text)
 
     def test_runs_module_show_on_the_cluster(self):
         with open(DELLA_TERSE) as f:
             avail = f.read()
-        with open(os.path.join(DELLA_SHOW,
-                               "show-intel-oneapi-2024.2.txt")) as f:
-            show = f.read()
         calls = []
 
         def run(argv, timeout=60):
-            calls.append(argv[-1])
-            if argv[-1] == "module -t avail 2>&1":
+            cmd = argv[-1]
+            calls.append(cmd)
+            if cmd == "module -t avail 2>&1":
                 return 0, avail
-            if argv[-1] == "module show intel-oneapi/2024.2 2>&1":
-                return 0, show
-            return 0, "ERROR: Unable to locate a modulefile for 'x'\n"
+            name = cmd[len("module show "):-len(" 2>&1")]
+            info = della_deps(name)
+            if isinstance(info, sw.Shown):
+                with open(os.path.join(DELLA_SHOW, "show-%s.txt" %
+                                       name.replace("/", "-"))) as f:
+                    return 0, f.read()
+            return 1, "ERROR: Unable to locate a modulefile for '%s'\n" % name
+        # MPI 5 (intel-mpi/oneapi); name; no editor; no more
         ctx = self.context(["5", "", "n", ""], run=run)
         with quiet():
             sw.step_toolchains(ctx, "della", {"gpus": 0, "type": ""})
-        self.assertIn("module show intel/2024.2 2>&1", calls)
+        self.assertIn("module show intel-mpi/oneapi/2021.13 2>&1", calls)
         with open(os.path.join(self.machines,
                                "della_Intel-OneAPI_IntelMPI-2021.13.env")) as f:
             text = f.read()
-        self.assertIn("module load intel-tbb/2021.13\n", text)
-        self.assertIn("# Dependencies of intel/2024.2 not checked", text)
+        self.assertIn("module load intel-tbb/2021.13\nmodule load "
+                      "intel-rt/2024.2\nmodule load intel-oneapi/2024.2\n"
+                      "module load intel/2024.2\n", text)
+        self.assertIn("# Dependencies of hdf5/oneapi-2024.2/intel-mpi/1.14.4"
+                      " not checked (module show reported an error)", text)
 
 
 if __name__ == "__main__":
