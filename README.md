@@ -147,9 +147,19 @@ conda env create -f environment.yml             # conda: the same packages
 pip install --user rich questionary             # or plain pip
 ```
 
-Output stays plain in job logs and pipes, or with `GLAUX_PLAIN=1` or
-`NO_COLOR` set. uv keeps its environment in `.venv/`, which is
-git-ignored. If the repo is in a synced folder (e.g. Dropbox), point
+Plain or pretty is decided by the first rule that applies:
+
+| Rule | Output |
+|---|---|
+| `./bench.py --plain ...` or `--pretty ...` (before the command) | as asked |
+| `GLAUX_PLAIN` set (not `0`) | plain |
+| `FORCE_COLOR` set (not `0`) | pretty, even into a pipe or log |
+| otherwise | pretty on a terminal, plain in job logs and pipes |
+
+Pretty output needs the packages: `--pretty` without them says what is
+missing and stays plain. Arrow-key menus also need a real terminal.
+`NO_COLOR` only removes colour; tables and menus stay. uv keeps its
+environment in `.venv/`, which is git-ignored. If the repo is in a synced folder (e.g. Dropbox), point
 `UV_PROJECT_ENVIRONMENT` somewhere else.
 `environment.yml` is generated from `pyproject.toml` by
 `python3 scripts/make_environment.py`, and a test checks the two agree.

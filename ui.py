@@ -7,9 +7,16 @@ installed (`uv run --extra pretty`, or environment.yml), rich draws
 colours, rules and tables, and questionary gives arrow-key menus.  Only
 this module may import them.
 
-Output is plain when stdout is not a terminal (job logs, pipes) or when
-GLAUX_PLAIN=1.  NO_COLOR only removes colour (rich honours it), so tables
-and arrow-key menus stay.
+Plain or pretty, first rule that applies:
+
+    1. bench.py --plain / --pretty (set_mode)
+    2. GLAUX_PLAIN set and not 0       plain
+    3. FORCE_COLOR set and not 0       pretty, even into a pipe or log
+    4. otherwise                       pretty only if stdout is a terminal
+
+Pretty needs the packages: without rich, output stays plain (and --pretty
+says so); arrow-key menus also need stdin and stdout to be terminals.
+NO_COLOR only removes colour (rich honours it); tables and menus stay.
 """
 
 import os
@@ -34,10 +41,39 @@ except Exception:
 _input = input
 
 
+# "pretty", "plain", or None to decide from the environment; set by
+# bench.py's --pretty and --plain.
+_mode = None
+FIX = "uv run --extra pretty ./bench.py ...  or  pip install rich questionary"
+
+
+def set_mode(mode):
+    """Force "pretty" or "plain" output, or None for the default (see the
+    module docstring).  --pretty warns about missing packages."""
+    global _mode
+    if mode not in (None, "pretty", "plain"):
+        raise ValueError("mode must be 'pretty', 'plain' or None")
+    _mode = mode
+    if mode == "pretty":
+        missing = [name for name, mod in (("rich", _rich),
+                                          ("questionary", _questionary))
+                   if mod is None]
+        if missing:
+            print("WARNING: --pretty needs %s (%s)%s" % (
+                " and ".join(missing), FIX,
+                "; output stays plain" if _rich is None else ""),
+                file=sys.stderr)
+
+
 def plain():
-    """True if output should be plain text."""
-    return (os.environ.get("GLAUX_PLAIN", "") not in ("", "0") or
-            not sys.stdout.isatty())
+    """True if output should be plain text (see the module docstring)."""
+    if _mode is not None:
+        return _mode == "plain"
+    if os.environ.get("GLAUX_PLAIN", "") not in ("", "0"):
+        return True
+    if os.environ.get("FORCE_COLOR") not in (None, "0"):
+        return False
+    return not sys.stdout.isatty()
 
 
 def fancy():
@@ -46,8 +82,10 @@ def fancy():
 
 
 def _console(stderr=False):
-    return _rich.console.Console(stderr=stderr, highlight=False,
-                                 soft_wrap=True)
+    # --pretty means colour even into a pipe; FORCE_COLOR rich reads itself.
+    return _rich.console.Console(
+        stderr=stderr, highlight=False, soft_wrap=True,
+        force_terminal=True if _mode == "pretty" else None)
 
 
 def _escape(text):

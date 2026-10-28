@@ -18,6 +18,9 @@ from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
+# The tests capture output and expect it plain; FORCE_COLOR in the
+# caller's environment would turn it pretty.
+os.environ.pop("FORCE_COLOR", None)
 
 import bench    # noqa: E402
 import ui       # noqa: E402
@@ -251,6 +254,102 @@ class TestNoColor(unittest.TestCase):
             console._force_terminal = True
             console.print("[red]x[/]")
             self.assertEqual(console.file.getvalue(), "x\n")
+
+
+class TestMode(unittest.TestCase):
+    """Precedence: flag > GLAUX_PLAIN > FORCE_COLOR > is stdout a terminal."""
+
+    def setUp(self):
+        self.addCleanup(ui.set_mode, None)
+        p = mock.patch.dict(os.environ)
+        p.start()
+        self.addCleanup(p.stop)
+        for var in ("GLAUX_PLAIN", "FORCE_COLOR", "NO_COLOR"):
+            os.environ.pop(var, None)
+
+    def plain(self, tty, mode=None, **env):
+        os.environ.update(env)
+        with mock.patch.object(ui, "_rich", ui._rich or object()), \
+                mock.patch.object(ui, "_questionary",
+                                  ui._questionary or object()), \
+                mock.patch("sys.stdout", TTYStringIO() if tty
+                           else io.StringIO()), \
+                mock.patch("sys.stderr", io.StringIO()):
+            ui.set_mode(mode)
+            result = ui.plain()
+        for k in env:
+            del os.environ[k]
+        return result
+
+    def test_precedence(self):
+        for tty, mode, env, plain in (
+                (True, None, {}, False),
+                (False, None, {}, True),
+                (False, None, {"FORCE_COLOR": "1"}, False),
+                (False, None, {"FORCE_COLOR": "0"}, True),
+                (True, None, {"GLAUX_PLAIN": "1"}, True),
+                (True, None, {"GLAUX_PLAIN": "0"}, False),
+                (False, None, {"GLAUX_PLAIN": "1", "FORCE_COLOR": "1"}, True),
+                (False, "pretty", {"GLAUX_PLAIN": "1"}, False),
+                (True, "plain", {"FORCE_COLOR": "1"}, True),
+                (True, None, {"NO_COLOR": "1"}, False)):
+            with self.subTest(tty=tty, mode=mode, env=env):
+                self.assertEqual(self.plain(tty, mode, **env), plain)
+
+    def test_pretty_names_what_is_missing(self):
+        for rich_, quest, words in ((None, None, ["rich and questionary",
+                                                  "output stays plain"]),
+                                    (object(), None, ["questionary"]),
+                                    (None, object(), ["rich", "stays plain"])):
+            err = io.StringIO()
+            with mock.patch.object(ui, "_rich", rich_), \
+                    mock.patch.object(ui, "_questionary", quest), \
+                    mock.patch("sys.stderr", err):
+                ui.set_mode("pretty")
+            for w in words + ["uv run --extra pretty"]:
+                self.assertIn(w, err.getvalue())
+            if rich_:
+                self.assertNotIn("stays plain", err.getvalue())
+        with mock.patch.object(ui, "_rich", None), \
+                mock.patch("sys.stdout", TTYStringIO()):
+            ui.set_mode("pretty")
+            self.assertFalse(ui.fancy())     # nothing to be pretty with
+        with self.assertRaises(ValueError):
+            ui.set_mode("loud")
+
+    def test_pretty_does_not_force_arrow_keys_without_a_terminal(self):
+        select = mock.Mock()
+        with mock.patch.object(ui, "_questionary", types.SimpleNamespace(
+                    Choice=mock.Mock(), select=select)), \
+                mock.patch("sys.stderr", io.StringIO()), \
+                mock.patch.object(ui, "_input", side_effect=["1"]):
+            ui.set_mode("pretty")
+            self.assertEqual(run(ui.choose, "Pick", ["p", "q"])[0], "p")
+        select.assert_not_called()
+
+    def test_bench_flags(self):
+        for argv, mode in ((["--plain"], "plain"), (["--pretty"], "pretty"),
+                           ([], None)):
+            with mock.patch.object(sys, "argv", ["bench.py"] + argv + [
+                        "list", "tiger_Intel-OneAPI_IntelMPI"]), \
+                    mock.patch("sys.stdout", io.StringIO()), \
+                    mock.patch("sys.stderr", io.StringIO()):
+                bench.main()
+            with self.subTest(argv=argv):
+                self.assertEqual(ui._mode, mode)
+        with mock.patch.object(sys, "argv", ["bench.py", "--plain",
+                                             "--pretty", "list"]), \
+                mock.patch("sys.stderr", io.StringIO()):
+            with self.assertRaises(SystemExit):
+                bench.main()
+
+    @unittest.skipIf(ui._rich is None, "rich is not installed")
+    def test_pretty_colours_a_pipe(self):
+        ui.set_mode("pretty")
+        self.assertTrue(ui._console().is_terminal)
+        ui.set_mode(None)
+        with mock.patch("sys.stdout", io.StringIO()):
+            self.assertFalse(ui._console().is_terminal)
 
 
 class TestCodeRules(unittest.TestCase):

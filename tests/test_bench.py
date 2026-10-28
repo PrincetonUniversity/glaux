@@ -17,6 +17,9 @@ from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
+# The tests capture output and expect it plain; FORCE_COLOR in the
+# caller's environment would turn it pretty.
+os.environ.pop("FORCE_COLOR", None)
 
 import bench        # noqa: E402
 import benchmarks   # noqa: E402

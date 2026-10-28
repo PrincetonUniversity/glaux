@@ -1179,6 +1179,13 @@ def cmd_setup(args):
 def main():
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    look = p.add_mutually_exclusive_group()
+    look.add_argument("--pretty", dest="ui_mode", action="store_const",
+                      const="pretty",
+                      help="colours, tables and arrow-key menus even into a "
+                           "pipe (needs rich and questionary)")
+    look.add_argument("--plain", dest="ui_mode", action="store_const",
+                      const="plain", help="plain text only")
     sub = p.add_subparsers(dest="command")
     sub.required = True
 
@@ -1267,6 +1274,7 @@ def main():
     sp.set_defaults(func=cmd_collect)
 
     args = p.parse_args()
+    ui.set_mode(args.ui_mode)
     args.func(args)
 
 
