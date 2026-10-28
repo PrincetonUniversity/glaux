@@ -69,8 +69,10 @@ each change:
 - **Cluster.** It guesses the cluster from Slurm or the hostname and
   writes `machines/<cluster>.cluster` with the node sizes from `sinfo`.
 - **Toolchain.** You pick an MPI module from `module avail`, and it
-  writes `machines/<cluster>_<Compiler>_<MPI>.env` with the matching
-  compiler, HDF5 and, on GPU clusters, CUDA modules.
+  writes `machines/<cluster>_<Compiler>_<MPI>-<version>.env` (e.g.
+  `della_GCC_OpenMPI-4.1.6`) with the matching compiler, HDF5 and, on GPU
+  clusters, CUDA modules. On GPU clusters the default is the CUDA-aware
+  Open MPI built with NVHPC that has the newest CUDA.
 - **Check.** It runs `probe` and `list`, and offers to start
   `submit --verify`.
 

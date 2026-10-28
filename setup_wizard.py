@@ -358,12 +358,24 @@ def compiler_of(mpi):
     return mpi_parts(mpi).compiler
 
 
+# Compilers that can host nvcc for AthenaK's CUDA builds.  nvcc_wrapper
+# runs nvcc with NVCC_WRAPPER_DEFAULT_COMPILER as host compiler
+# (codes/athenak/kokkos/bin/nvcc_wrapper:22), and Kokkos keeps the host
+# compiler's identity, NVHPC included, for host flags
+# (kokkos/cmake/kokkos_compiler_id.cmake:66-68, 260-263;
+# kokkos/cmake/kokkos_arch.cmake:270-272).  nvc++ as the CUDA compiler
+# itself is only an internal, default-off Kokkos option
+# (kokkos/cmake/kokkos_enable_options.cmake:39), so it is not used.
+CUDA_HOSTS = ("gcc", "nvhpc")
+
+
 def unsupported(mpi):
     """Why setup can't make a toolchain from this MPI module, or None."""
     parts = mpi_parts(mpi)
-    if parts.cuda and parts.compiler not in (None, "gcc"):
+    if parts.cuda and parts.compiler not in (None,) + CUDA_HOSTS:
         return ("CUDA with %s: AthenaK's GPU builds here use nvcc_wrapper "
-                "with GCC" % parts.compiler)
+                "with %s as host compiler" % (parts.compiler,
+                                              " or ".join(CUDA_HOSTS)))
     return None
 
 
@@ -420,6 +432,8 @@ def toolchain(mpi, modules, compiler=None):
     # hdf5/oneapi-2024.2/intel-mpi/1.14.4.  None for a CUDA-aware MPI:
     # PRC's HDF5 modules are built against the plain one.
     hdf5 = None
+    # TODO: allow HDF5 with CUDA-aware MPIs once it is known whether PRC's
+    # hdf5/<compiler>/openmpi-<ver> modules load alongside them.
     if not parts.cuda:
         hdf5 = best([m for m in modules if m.family == "hdf5"
                      and any(matches(t, comp, parts.version)
@@ -428,26 +442,36 @@ def toolchain(mpi, modules, compiler=None):
                              for t in m.middle)])
     if hdf5:
         load.append(hdf5.full)
-    name = "%s_%s" % (re.sub(r"[^A-Za-z0-9.-]", "-", label),
-                      MPI_FAMILIES[mpi.family])
+    # The MPI version tells toolchains with the same compiler apart.
+    name = "%s_%s-%s" % (re.sub(r"[^A-Za-z0-9.-]", "-", label),
+                         MPI_FAMILIES[mpi.family],
+                         re.sub(r"[^A-Za-z0-9.-]", "-", mpi.version))
     return Toolchain(name, load, comp, cxx, mpicxx, bool(hdf5),
                      cuda.full if cuda else None, None)
 
 
 def mpi_modules(modules, gpus=0):
     """MPI modules that setup can use (PRC names them <mpi>/[cuda-<ver>/]
-    <compiler>[-<ver>]/<version>).  Defaults first; then, on a cluster
-    with GPUs, CUDA-aware ones (and last otherwise); then those with a
-    matching HDF5; then by MPI, compiler and newest version."""
+    <compiler>[-<ver>]/<version>).  Defaults first.  On a cluster with
+    GPUs, CUDA-aware ones come next: nvhpc builds first, newest CUDA first
+    (on della, openmpi/cuda-12.9/nvhpc-25.5/4.1.8); without GPUs they
+    come last.  Then those with a matching HDF5; then by MPI, compiler and
+    newest version."""
+    comps = list(COMPILERS)
+
+    def newest(version):
+        return [(-a, -b, c) for a, b, c in version_key(version or "0")]
+
     def key(m):
         parts = mpi_parts(m)
-        comps = list(COMPILERS)
+        cuda_first = bool(parts.cuda) and bool(gpus)
         return (not m.default, bool(parts.cuda) != bool(gpus),
+                cuda_first and parts.compiler != "nvhpc",
+                newest(parts.cuda) if cuda_first else [],
                 not toolchain(m, modules).hdf5,
                 list(MPI_FAMILIES).index(m.family),
                 comps.index(parts.compiler) if parts.compiler in comps
-                else len(comps), parts.compiler or "",
-                [(-a, -b, c) for a, b, c in version_key(m.version)])
+                else len(comps), parts.compiler or "", newest(m.version))
     return sorted((m for m in modules if m.family in MPI_FAMILIES
                    and not unsupported(m)), key=key)
 

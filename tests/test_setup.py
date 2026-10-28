@@ -242,49 +242,62 @@ ONEAPI = ["intel-oneapi/2024.2", "intel/2024.2"]
 
 # Every MPI module on della: (name, modules, cxx, mpicxx, HDF5, CUDA), or
 # None where setup skips it.
+# Every MPI module on della: (name, modules, cxx, mpicxx, HDF5, CUDA).
+# Names end in the MPI version.
 DELLA_TOOLCHAINS = {
     "openmpi/gcc/4.1.6": (
-        "GCC_OpenMPI", ["openmpi/gcc/4.1.6", "hdf5/gcc/openmpi-4.1.6/1.14.4"],
+        "GCC_OpenMPI-4.1.6", ["openmpi/gcc/4.1.6",
+                              "hdf5/gcc/openmpi-4.1.6/1.14.4"],
         "g++", "mpicxx", True, None),
     "openmpi/gcc/4.1.8": (
-        "GCC_OpenMPI", ["openmpi/gcc/4.1.8"], "g++", "mpicxx", False, None),
+        "GCC_OpenMPI-4.1.8", ["openmpi/gcc/4.1.8"], "g++", "mpicxx", False,
+        None),
     "openmpi/oneapi-2024.2/4.1.6": (
-        "Intel-OneAPI_OpenMPI", ONEAPI + [
+        "Intel-OneAPI_OpenMPI-4.1.6", ONEAPI + [
             "openmpi/oneapi-2024.2/4.1.6",
             "hdf5/oneapi-2024.2/openmpi-4.1.6/1.14.4"],
         "icpx", "mpicxx", True, None),
     "openmpi/aocc-5.0.0/4.1.6": (
-        "AOCC_OpenMPI", ["aocc/5.0.0", "openmpi/aocc-5.0.0/4.1.6",
-                         "hdf5/aocc-5.0.0/openmpi-4.1.6/1.14.4"],
+        "AOCC_OpenMPI-4.1.6", ["aocc/5.0.0", "openmpi/aocc-5.0.0/4.1.6",
+                               "hdf5/aocc-5.0.0/openmpi-4.1.6/1.14.4"],
         "aocc", "mpicxx", True, None),
     "openmpi/intel-classic-2023.2.3/4.1.6": (
-        "Intel-Classic_OpenMPI", ["intel-classic/2023.2.3",
-                                  "openmpi/intel-classic-2023.2.3/4.1.6"],
+        "Intel-Classic_OpenMPI-4.1.6", ["intel-classic/2023.2.3",
+                                        "openmpi/intel-classic-2023.2.3/4.1.6"],
         "icpc", "mpicxx", False, None),
     "openmpi/nvhpc-24.11/4.1.6": (
-        "NVHPC_OpenMPI", ["nvhpc/24.11", "openmpi/nvhpc-24.11/4.1.6"],
+        "NVHPC_OpenMPI-4.1.6", ["nvhpc/24.11", "openmpi/nvhpc-24.11/4.1.6"],
         "nvc++", "mpicxx", False, None),
     "openmpi/nvhpc-25.5/4.1.8": (
-        "NVHPC_OpenMPI", ["nvhpc/25.5", "openmpi/nvhpc-25.5/4.1.8"],
+        "NVHPC_OpenMPI-4.1.8", ["nvhpc/25.5", "openmpi/nvhpc-25.5/4.1.8"],
         "nvc++", "mpicxx", False, None),
     "openmpi/cuda-12.6/gcc/4.1.6": (
-        "GCC-CUDA_OpenMPI", ["cudatoolkit/12.6", "openmpi/cuda-12.6/gcc/4.1.6"],
+        "GCC-CUDA_OpenMPI-4.1.6", ["cudatoolkit/12.6",
+                                   "openmpi/cuda-12.6/gcc/4.1.6"],
         "g++", "mpicxx", False, "cudatoolkit/12.6"),
     "openmpi/cuda-13.0/gcc/4.1.8": (
-        "GCC-CUDA_OpenMPI", ["cudatoolkit/13.0", "openmpi/cuda-13.0/gcc/4.1.8"],
+        "GCC-CUDA_OpenMPI-4.1.8", ["cudatoolkit/13.0",
+                                   "openmpi/cuda-13.0/gcc/4.1.8"],
         "g++", "mpicxx", False, "cudatoolkit/13.0"),
-    "openmpi/cuda-12.6/nvhpc-24.11/4.1.6": None,
-    "openmpi/cuda-12.9/nvhpc-25.5/4.1.8": None,
+    "openmpi/cuda-12.6/nvhpc-24.11/4.1.6": (
+        "NVHPC-CUDA_OpenMPI-4.1.6", ["nvhpc/24.11", "cudatoolkit/12.6",
+                                     "openmpi/cuda-12.6/nvhpc-24.11/4.1.6"],
+        "nvc++", "mpicxx", False, "cudatoolkit/12.6"),
+    "openmpi/cuda-12.9/nvhpc-25.5/4.1.8": (
+        "NVHPC-CUDA_OpenMPI-4.1.8", ["nvhpc/25.5", "cudatoolkit/12.9",
+                                     "openmpi/cuda-12.9/nvhpc-25.5/4.1.8"],
+        "nvc++", "mpicxx", False, "cudatoolkit/12.9"),
     "intel-mpi/gcc/2021.13": (
-        "GCC_IntelMPI", ["intel-mpi/gcc/2021.13", "hdf5/gcc/intel-mpi/1.14.4"],
+        "GCC_IntelMPI-2021.13", ["intel-mpi/gcc/2021.13",
+                                 "hdf5/gcc/intel-mpi/1.14.4"],
         "g++", "mpicxx", True, None),
     "intel-mpi/oneapi/2021.13": (
-        "Intel-OneAPI_IntelMPI", ONEAPI + [
+        "Intel-OneAPI_IntelMPI-2021.13", ONEAPI + [
             "intel-mpi/oneapi/2021.13", "hdf5/oneapi-2024.2/intel-mpi/1.14.4"],
         "icpx", "mpiicpx", True, None),
     "intel-mpi/intel-classic/2021.13": (
-        "Intel-Classic_IntelMPI", ["intel-classic/2023.2.3",
-                                   "intel-mpi/intel-classic/2021.13"],
+        "Intel-Classic_IntelMPI-2021.13", ["intel-classic/2023.2.3",
+                                           "intel-mpi/intel-classic/2021.13"],
         "icpc", "mpiicpc", False, None),
 }
 
@@ -326,17 +339,17 @@ class TestModules(unittest.TestCase):
                          sorted(DELLA_TOOLCHAINS))
         usable = {m.full for m in sw.mpi_modules(mods)}
         for mpi in mpis:
-            want = DELLA_TOOLCHAINS[mpi.full]
             with self.subTest(mpi=mpi.full):
-                if want is None:
-                    self.assertTrue(sw.unsupported(mpi))
-                    self.assertNotIn(mpi.full, usable)
-                    continue
                 self.assertIn(mpi.full, usable)
                 tc = sw.toolchain(mpi, mods)
                 self.assertEqual((tc.name, tc.modules, tc.cxx, tc.mpicxx,
-                                  tc.hdf5, tc.cuda), want)
-                self.assertNotIn("_", tc.name.split("_", 1)[0])
+                                  tc.hdf5, tc.cuda), DELLA_TOOLCHAINS[mpi.full])
+                self.assertNotIn("_", tc.name.split("_", 1)[1])
+
+    def test_cuda_only_with_a_host_compiler_nvcc_wrapper_can_use(self):
+        mpi = sw.parse_module_avail("openmpi/cuda-12.6/aocc-5.0.0/4.1.6")[0]
+        self.assertIn("aocc", sw.unsupported(mpi))
+        self.assertEqual(sw.mpi_modules([mpi]), [])
 
     def test_noise_is_neither_compiler_nor_mpi(self):
         mods = della_modules()
@@ -356,10 +369,15 @@ class TestModules(unittest.TestCase):
             "openmpi/gcc/4.1.6", "openmpi/oneapi-2024.2/4.1.6",
             "openmpi/aocc-5.0.0/4.1.6", "intel-mpi/gcc/2021.13",
             "intel-mpi/oneapi/2021.13"])
-        self.assertEqual(cpu[-2:], ["openmpi/cuda-13.0/gcc/4.1.8",
-                                    "openmpi/cuda-12.6/gcc/4.1.6"])
+        self.assertEqual(sorted(cpu[-4:]), [
+            "openmpi/cuda-12.6/gcc/4.1.6", "openmpi/cuda-12.6/nvhpc-24.11/4.1.6",
+            "openmpi/cuda-12.9/nvhpc-25.5/4.1.8",
+            "openmpi/cuda-13.0/gcc/4.1.8"])
+        # GPUs: nvhpc CUDA-aware MPIs, newest CUDA first, then GCC ones.
         gpu = [m.full for m in sw.mpi_modules(mods, gpus=4)]
-        self.assertEqual(gpu[:3], ["openmpi/cuda-13.0/gcc/4.1.8",
+        self.assertEqual(gpu[:5], ["openmpi/cuda-12.9/nvhpc-25.5/4.1.8",
+                                   "openmpi/cuda-12.6/nvhpc-24.11/4.1.6",
+                                   "openmpi/cuda-13.0/gcc/4.1.8",
                                    "openmpi/cuda-12.6/gcc/4.1.6",
                                    "openmpi/gcc/4.1.6"])
 
@@ -573,7 +591,7 @@ class TestToolchainStep(SetupCase):
                            which=fake_which("vim", "g++"))
         with quiet():
             sw.step_toolchains(ctx, "della", {"gpus": 0, "type": ""})
-        name = "della_Intel-OneAPI_IntelMPI"
+        name = "della_Intel-OneAPI_IntelMPI-2021.13"
         self.assertEqual(ctx.machines, [name])
         self.write_cluster("della", "[cpu]\ncores_per_node = 112\n")
         with quiet():
@@ -599,31 +617,50 @@ class TestToolchainStep(SetupCase):
         with quiet():
             sw.step_toolchains(ctx, "della", {"gpus": 0, "type": ""})
         self.write_cluster("della", "[cpu]\ncores_per_node = 112\n")
-        _, flags = self.env_flags("della_Intel-Classic_IntelMPI")
+        _, flags = self.env_flags("della_Intel-Classic_IntelMPI-2021.13")
         self.assertEqual(flags["ATHENA_CONFIGURE_FLAGS"],
                          "--cxx=icpc --mpiccmd=mpiicpc")
         self.assertIn("-DCMAKE_CXX_COMPILER=mpiicpc ",
                       flags["ATHENAK_CPU_CMAKE_FLAGS"])
 
-    def test_cuda_aware_mpi_on_a_gpu_cluster(self):
-        # MPI: 1st (openmpi/cuda-13.0/gcc); name; no editor; no more
+    def test_gpu_default_is_nvhpc_with_the_newest_cuda(self):
+        # MPI: 1st (openmpi/cuda-12.9/nvhpc-25.5); name; no editor; no more
         ctx = self.context(["1", "", "n", ""], module_avail=DELLA_TERSE,
                            which=fake_which("vim", "g++"))
         with quiet():
             sw.step_toolchains(ctx, "della", {"gpus": 4, "type": "h100"})
-        self.assertEqual(ctx.machines, ["della_GCC-CUDA_OpenMPI"])
+        name = "della_NVHPC-CUDA_OpenMPI-4.1.8"
+        self.assertEqual(ctx.machines, [name])
         self.write_cluster("della", "[cpu]\ncores_per_node = 64\n"
                                     "[gpu]\ngpus_per_node = 4\n")
-        m, flags = self.env_flags("della_GCC-CUDA_OpenMPI")
-        self.assertIn("-DKokkos_ARCH_HOPPER90=ON",
-                      flags["ATHENAK_GPU_CMAKE_FLAGS"])
+        m, flags = self.env_flags(name)
         self.assertTrue(m.can_build("athenak", "gpu"))
-        with open(os.path.join(self.machines,
-                               "della_GCC-CUDA_OpenMPI.env")) as f:
+        self.assertEqual(flags["ATHENA_CONFIGURE_FLAGS"], "--cxx=nvc++")
+        self.assertEqual(
+            flags["ATHENAK_GPU_CMAKE_FLAGS"],
+            "-DCMAKE_CXX_COMPILER=%s/kokkos/bin/nvcc_wrapper "
+            "-DAthena_ENABLE_MPI=ON -DKokkos_ENABLE_CUDA=ON "
+            "-DKokkos_ARCH_HOPPER90=ON" % "@ATHENAK@")
+        with open(os.path.join(self.machines, name + ".env")) as f:
+            text = f.read()
+        # nvcc_wrapper hosts nvcc on nvhpc's mpicxx, i.e. nvc++.
+        self.assertIn("module load nvhpc/25.5\nmodule load cudatoolkit/12.9\n"
+                      "module load openmpi/cuda-12.9/nvhpc-25.5/4.1.8\n", text)
+        self.assertIn("export NVCC_WRAPPER_DEFAULT_COMPILER=mpicxx\n", text)
+
+    def test_gcc_cuda_aware_mpi_is_still_offered(self):
+        # MPI: 3rd on a GPU cluster (openmpi/cuda-13.0/gcc)
+        ctx = self.context(["3", "", "n", ""], module_avail=DELLA_TERSE,
+                           which=fake_which("vim", "g++"))
+        with quiet():
+            sw.step_toolchains(ctx, "della", {"gpus": 4, "type": "h100"})
+        name = "della_GCC-CUDA_OpenMPI-4.1.8"
+        self.assertEqual(ctx.machines, [name])
+        with open(os.path.join(self.machines, name + ".env")) as f:
             text = f.read()
         self.assertIn("module load cudatoolkit/13.0\n"
                       "module load openmpi/cuda-13.0/gcc/4.1.8\n", text)
-        self.assertIn("export NVCC_WRAPPER_DEFAULT_COMPILER=mpicxx\n", text)
+        self.assertIn("-DKokkos_ARCH_HOPPER90=ON", text)
 
     def test_separate_cudatoolkit_without_a_cuda_aware_mpi(self):
         # Synthetic Lmod: MPI 1st (openmpi/gcc default); GPU: yes; arch
@@ -636,15 +673,16 @@ class TestToolchainStep(SetupCase):
         with quiet():
             sw.step_toolchains(ctx, "della", {"gpus": 4, "type": "zz9"})
         with open(os.path.join(self.machines,
-                               "della_GCC-CUDA_OpenMPI.env")) as f:
+                               "della_GCC-CUDA_OpenMPI-4.1.6.env")) as f:
             text = f.read()
         self.assertIn("module load cudatoolkit/12.6\n", text)
         self.assertIn("-DKokkos_ARCH_ADA89=ON", text)
 
     def test_existing_env_file_is_never_overwritten(self):
-        path = os.path.join(self.machines, "tiger_Intel-OneAPI_IntelMPI.env")
-        with open(path) as f:
-            before = f.read()
+        path = os.path.join(self.machines,
+                            "tiger_Intel-OneAPI_IntelMPI-2021.13.env")
+        with open(path, "w") as f:
+            f.write("# mine\n")
         # another: yes; MPI 5 (intel-mpi/oneapi); name: default (exists) ->
         # pick another name; new name; no editor; no more
         ctx = self.context(["y", "5", "", "3", "tiger_Intel-New_IntelMPI",
@@ -652,8 +690,9 @@ class TestToolchainStep(SetupCase):
         with quiet():
             sw.step_toolchains(ctx, "tiger", {"gpus": 0, "type": ""})
         with open(path) as f:
-            self.assertEqual(f.read(), before)
+            self.assertEqual(f.read(), "# mine\n")
         self.assertEqual(ctx.machines, ["tiger_Intel-OneAPI_IntelMPI",
+                                        "tiger_Intel-OneAPI_IntelMPI-2021.13",
                                         "tiger_Intel-New_IntelMPI"])
 
     def test_no_modules_writes_the_template(self):
@@ -705,7 +744,7 @@ class TestWholeSetup(SetupCase):
             "",         # mail: me@princeton.edu
             "n",        # don't edit user.ini
             "n",        # don't edit della.cluster
-            "1",        # openmpi/cuda-13.0/gcc/4.1.8 (GPU nodes in sinfo)
+            "1",        # openmpi/cuda-12.9/nvhpc-25.5/4.1.8 (GPUs in sinfo)
             "",         # machine name
             "n",        # don't edit the env file
             "",         # no more toolchains
@@ -722,14 +761,14 @@ class TestWholeSetup(SetupCase):
             sw.main(types.SimpleNamespace(), ctx)
         args = submit.call_args[0][0]
         self.assertEqual((args.machine, args.verify, args.dry_run),
-                         (["della_GCC-CUDA_OpenMPI"], True, False))
+                         (["della_NVHPC-CUDA_OpenMPI-4.1.8"], True, False))
         probe.assert_called_once()
         cfg = bench.read_ini(self.configs[1])
         self.assertEqual(cfg["della slurm"]["account"], "astro")
         cl = bench.Cluster("della")
         self.assertEqual((cl.get("account"), cl.cores_per_node,
                           cl.gpus_per_node), ("astro", 112, 4))
-        self.assertIn("della_GCC-CUDA_OpenMPI", out.getvalue())
+        self.assertIn("della_NVHPC-CUDA_OpenMPI-4.1.8", out.getvalue())
         self.assertIn("collect --verify", out.getvalue())
 
     def test_dry_run_without_a_terminal_writes_nothing(self):
