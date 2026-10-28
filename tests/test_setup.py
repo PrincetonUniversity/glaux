@@ -566,9 +566,9 @@ class TestModuleShow(unittest.TestCase):
     def test_cudatoolkit_comes_after_the_compiler(self):
         # nvhpc puts its own CUDA's bin on PATH; the cudatoolkit loaded
         # after it must win.
-        self.assertIn("prepend-path\tPATH /opt/nvidia/hpc_sdk/Linux_x86_64/"
-                      "25.5/cuda/bin", open(os.path.join(
-                          DELLA_SHOW, "show-nvhpc-25.5.txt")).read())
+        with open(os.path.join(DELLA_SHOW, "show-nvhpc-25.5.txt")) as f:
+            self.assertIn("prepend-path\tPATH /opt/nvidia/hpc_sdk/"
+                          "Linux_x86_64/25.5/cuda/bin", f.read())
         for mpi in sw.mpi_modules(della_modules(), gpus=4):
             tc = della_toolchain(mpi.full)
             if not tc.cuda:

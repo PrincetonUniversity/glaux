@@ -7,24 +7,27 @@ installed (`uv run --extra pretty`, or environment.yml), rich draws
 colours, rules and tables, and questionary gives arrow-key menus.  Only
 this module may import them.
 
-Output is plain when stdout is not a terminal (job logs, pipes), when
-NO_COLOR is set, or when GLAUX_PLAIN=1.
+Output is plain when stdout is not a terminal (job logs, pipes) or when
+GLAUX_PLAIN=1.  NO_COLOR only removes colour (rich honours it), so tables
+and arrow-key menus stay.
 """
 
 import os
 import sys
 
+# Any failure counts as "not installed": e.g. a 3.8+ install of rich on
+# PYTHONPATH raises SyntaxError under 3.6.
 try:
     import rich.console
     import rich.markup
     import rich.table
     _rich = rich
-except ImportError:
+except Exception:
     _rich = None
 try:
     import questionary
     _questionary = questionary
-except ImportError:
+except Exception:
     _questionary = None
 
 # Replaced in tests to script the answers.
@@ -34,7 +37,7 @@ _input = input
 def plain():
     """True if output should be plain text."""
     return (os.environ.get("GLAUX_PLAIN", "") not in ("", "0") or
-            "NO_COLOR" in os.environ or not sys.stdout.isatty())
+            not sys.stdout.isatty())
 
 
 def fancy():
@@ -157,14 +160,20 @@ def choose(prompt, options, default=0):
     value (the label itself for plain labels).  Enter picks `default`, an
     index into `options`."""
     pairs = [o if isinstance(o, tuple) else (o, o) for o in options]
-    if _questionary is not None and not plain() and sys.stdin.isatty():
-        choices = [_questionary.Choice(label, value=i)
-                   for i, (label, _) in enumerate(pairs)]
-        i = _questionary.select(prompt, choices=choices,
-                                default=choices[default]).ask()
-        if i is None:                   # Ctrl-C
-            sys.exit("Stopped.")
-        return pairs[i][1]
+    # Arrow keys need a real terminal both ways, whatever the mode.
+    if _questionary is not None and not plain() and sys.stdin.isatty() \
+            and sys.stdout.isatty():
+        try:
+            choices = [_questionary.Choice(label, value=i)
+                       for i, (label, _) in enumerate(pairs)]
+            i = _questionary.select(prompt, choices=choices,
+                                    default=choices[default]).ask()
+        except Exception as e:      # e.g. a terminal prompt_toolkit can't use
+            warn("arrow-key menu failed (%s); using a numbered one" % e)
+        else:
+            if i is None:               # Ctrl-C
+                sys.exit("Stopped.")
+            return pairs[i][1]
     print(prompt)
     for i, (label, _) in enumerate(pairs):
         print("  %s%2d) %s" % ("*" if i == default else " ", i + 1, label))

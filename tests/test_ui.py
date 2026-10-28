@@ -6,10 +6,13 @@
 
 import ast
 import glob
+import importlib.util
 import io
 import os
 import re
 import sys
+import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -22,6 +25,13 @@ import ui       # noqa: E402
 PY_FILES = sorted(glob.glob(os.path.join(REPO, "*.py")) +
                   glob.glob(os.path.join(REPO, "scripts", "*.py")) +
                   glob.glob(os.path.join(REPO, "tests", "*.py")))
+
+
+class TTYStringIO(io.StringIO):
+    """Captured output that claims to be a terminal."""
+
+    def isatty(self):
+        return True
 
 
 def scripted(*answers):
@@ -162,12 +172,85 @@ class TestQuestionary(unittest.TestCase):
         select.return_value.ask.return_value = 1
         with mock.patch.object(ui, "plain", return_value=False), \
                 mock.patch.object(ui._questionary, "select", select), \
-                mock.patch("sys.stdin") as stdin:
+                mock.patch("sys.stdin") as stdin, \
+                mock.patch("sys.stdout", TTYStringIO()):
             stdin.isatty.return_value = True
             value = ui.choose("Editor", [("vim", ["vim"]),
                                          ("nano", ["nano"])], default=1)
         self.assertEqual(value, ["nano"])
         self.assertEqual(select.call_args[1]["default"].value, 1)
+
+
+class TestBrokenExtras(unittest.TestCase):
+
+    def test_broken_installs_count_as_missing(self):
+        # A rich that doesn't parse (e.g. built for a newer Python) and a
+        # questionary that raises on import.
+        names = [n for n in sys.modules
+                 if n.split(".")[0] in ("rich", "questionary",
+                                        "prompt_toolkit")]
+        saved = {n: sys.modules.pop(n) for n in names}
+        with tempfile.TemporaryDirectory() as d:
+            os.mkdir(os.path.join(d, "rich"))
+            with open(os.path.join(d, "rich", "__init__.py"), "w") as f:
+                f.write("def (:\n")
+            with open(os.path.join(d, "questionary.py"), "w") as f:
+                f.write("raise RuntimeError('broken install')\n")
+            sys.path.insert(0, d)
+            try:
+                spec = importlib.util.spec_from_file_location(
+                    "ui_broken", os.path.join(REPO, "ui.py"))
+                broken = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(broken)
+            finally:
+                sys.path.remove(d)
+                for n in [n for n in sys.modules
+                          if n.split(".")[0] in ("rich", "questionary")]:
+                    del sys.modules[n]
+                sys.modules.update(saved)
+        self.assertIsNone(broken._rich)
+        self.assertIsNone(broken._questionary)
+        self.assertFalse(broken.fancy())
+
+    def test_menu_falls_back_when_questionary_fails(self):
+        def boom(*args, **kwargs):
+            raise RuntimeError("no usable terminal")
+        failing_ask = mock.Mock()
+        failing_ask.return_value.ask.side_effect = RuntimeError("bad tty")
+        for select in (boom, failing_ask):
+            stub = types.SimpleNamespace(
+                Choice=lambda label, value: types.SimpleNamespace(
+                    title=label, value=value), select=select)
+            err = io.StringIO()
+            with mock.patch.object(ui, "_questionary", stub), \
+                    mock.patch.object(ui, "_rich", None), \
+                    mock.patch.object(ui, "plain", return_value=False), \
+                    mock.patch("sys.stdin") as stdin, \
+                    mock.patch("sys.stdout", TTYStringIO()), \
+                    mock.patch("sys.stderr", err), \
+                    mock.patch.object(ui, "_input", side_effect=["2"]):
+                stdin.isatty.return_value = True
+                self.assertEqual(ui.choose("Pick", ["p", "q"]), "q")
+            self.assertIn("arrow-key menu failed", err.getvalue())
+
+
+class TestNoColor(unittest.TestCase):
+
+    def test_no_color_keeps_pretty_mode(self):
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}), \
+                mock.patch("sys.stdout", TTYStringIO()):
+            os.environ.pop("GLAUX_PLAIN", None)
+            self.assertFalse(ui.plain())
+
+    @unittest.skipIf(ui._rich is None, "rich is not installed")
+    def test_rich_drops_colour_itself(self):
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+            console = ui._console()
+            self.assertTrue(console.no_color)
+            console.file = io.StringIO()
+            console._force_terminal = True
+            console.print("[red]x[/]")
+            self.assertEqual(console.file.getvalue(), "x\n")
 
 
 class TestCodeRules(unittest.TestCase):
