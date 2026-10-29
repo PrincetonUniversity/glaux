@@ -178,7 +178,7 @@ def define(cluster):
                  for r in powers_of_two_upto(cores)]
         out.append(bench(
             "%s-mhd-node" % code, code, build, "cpu", inp, steps, 50,
-            "00:30:00",
+            "01:01:00",
             "MHD linear wave, weak scaling 1..%d ranks on one node, %d^3/rank"
             % (cores, n)))
 
@@ -190,7 +190,7 @@ def define(cluster):
                      for nn in powers_of_two_upto(cluster.max_nodes)]
             out.append(bench(
                 "%s-mhd-multinode" % code, code, build, "cpu", inp, steps, 50,
-                "00:30:00",
+                "01:01:00",
                 "MHD linear wave, weak scaling 1..%d full nodes, %d^3/rank"
                 % (cluster.max_nodes, n)))
 
@@ -207,7 +207,7 @@ def define(cluster):
                                   cells_per_rank=8 * t * 32**3))
             out.append(bench(
                 "%s-mhd-hybrid" % code, code, omp_build, "cpu", inp, steps,
-                30, "00:30:00",
+                30, "01:01:00",
                 "MHD linear wave, full node, MPI ranks x OpenMP threads"))
 
         # 4. Blast wave, the same problem in both codes.
@@ -225,14 +225,14 @@ def define(cluster):
                 [step("amr", 1, cores),
                  step("uniform1024", cluster.max_nodes, cores,
                       input="inputs/athena/athinput.blast3d_mhd_uniform")],
-                100, "00:45:00",
+                100, "01:01:00",
                 "MHD blast wave, 3-level AMR on 1 node vs uniform 1024^3 on "
                 "%d nodes" % cluster.max_nodes))
         else:
             out.append(bench(
                 "athenak-blast", code, blast_build, "cpu",
                 "inputs/athenak/blast3d_mhd_uniform.athinput",
-                [step("uniform512", 1, cores)], 100, "00:45:00",
+                [step("uniform512", 1, cores)], 100, "01:01:00",
                 "MHD blast wave, uniform 512^3, full node"))
 
         # 5. 2D Orszag-Tang vortex, fixed 4096^2 mesh on 1, 2, 4 full nodes
@@ -243,7 +243,7 @@ def define(cluster):
         out.append(bench(
             "%s-ot2d" % code, code, ot_build, "cpu", ot_inp,
             [step("N%02d" % nn, nn, cores) for nn in ot_nodes], 200,
-            "00:30:00",
+            "01:01:00",
             "2D MHD Orszag-Tang 4096^2, strong scaling on %s nodes"
             % ",".join(map(str, ot_nodes))))
 
@@ -261,7 +261,7 @@ def define(cluster):
         out.append(bench(
             "%s-ot2d-mb%d" % (code, OT_BLOCK), code, ot_build, "cpu", ot_inp,
             [step("N%02d" % nn, nn, cores, overrides=ov) for nn in ot_nodes],
-            1000, "00:30:00",
+            1000, "01:01:00",
             "2D MHD Orszag-Tang %d^2 (%d^2 MeshBlocks, %d per rank on %d "
             "nodes), strong scaling on %s nodes"
             % (side, OT_BLOCK, k, max(ot_nodes),
@@ -279,7 +279,7 @@ def define(cluster):
          step("hdf5-every-2", 1, cores, overrides=ov,
               cells_per_rank=CPU_CELLS_PER_RANK**3,
               input="inputs/athena/athinput.linwave3d_mhd_hdf5")],
-        20, "00:30:00",
+        20, "01:01:00",
         "MHD linear wave, full node, HDF5 dump every 2 cycles vs none"))
 
     # ---------------------------- GPU (AthenaK) ----------------------------
@@ -296,7 +296,7 @@ def define(cluster):
                               cells_per_rank=n**3))
         out.append(bench(
             "athenak-gpu-size", "athenak", "gpu", "gpu", inp, steps, 200,
-            "00:30:00", "MHD linear wave on 1 GPU, 32^3..256^3 cells"))
+            "01:01:00", "MHD linear wave on 1 GPU, 32^3..256^3 cells"))
 
         # 8. Weak scaling across the GPUs of one node.
         nb = (GPU_CELLS_PER_GPU // GPU_BLOCK)**3
@@ -306,7 +306,7 @@ def define(cluster):
                  for g in powers_of_two_upto(gpus)]
         out.append(bench(
             "athenak-gpu-node", "athenak", "gpu", "gpu", inp, steps, 200,
-            "00:30:00", "MHD linear wave, weak scaling 1..%d GPUs, %d^3/GPU"
+            "01:01:00", "MHD linear wave, weak scaling 1..%d GPUs, %d^3/GPU"
             % (gpus, GPU_CELLS_PER_GPU)))
 
         # 9. Multi-node GPU weak scaling.
@@ -317,7 +317,7 @@ def define(cluster):
                      for nn in powers_of_two_upto(cluster.gpu_max_nodes)]
             out.append(bench(
                 "athenak-gpu-multinode", "athenak", "gpu", "gpu", inp, steps,
-                200, "00:30:00",
+                200, "01:01:00",
                 "MHD linear wave, weak scaling 1..%d full GPU nodes"
                 % cluster.gpu_max_nodes))
 
@@ -328,7 +328,7 @@ def define(cluster):
             "athenak-gpu-blast", "athenak", "gpu-blast", "gpu",
             "inputs/athenak/blast3d_mhd_uniform.athinput",
             [step("uniform512", 1, gpus, gpus_per_rank=1, overrides=uni_ov)],
-            100, "00:30:00",
+            100, "01:01:00",
             "MHD blast wave, uniform 512^3, %d GPUs" % gpus))
 
         # 11. 2D Orszag-Tang vortex, fixed 8192^2 mesh in 512^2 MeshBlocks on
@@ -340,7 +340,7 @@ def define(cluster):
             "athenak-gpu-ot2d", "athenak", "gpu", "gpu",
             "inputs/athenak/orszag_tang2d.athinput",
             [step("N%02d" % nn, nn, gpus, gpus_per_rank=1, overrides=ov)
-             for nn in ot_nodes], 500, "00:30:00",
+             for nn in ot_nodes], 500, "01:01:00",
             "2D MHD Orszag-Tang 8192^2, strong scaling on %s GPU nodes"
             % ",".join(map(str, ot_nodes))))
 
