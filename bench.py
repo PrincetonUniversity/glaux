@@ -216,6 +216,16 @@ def machines_for(names):
     return [Machine(n) for n in known_machines()]
 
 
+def selected_machines(args):
+    """The machines named on the command line, else the ones for the
+    cluster (inferred, or --cluster) after asking, as `setup` does."""
+    if args.machine:
+        return machines_for(args.machine)
+    sys.modules.setdefault("bench", sys.modules[__name__])
+    import setup_wizard
+    return machines_for(setup_wizard.choose_machines(args))
+
+
 # --------------------------------------------------------------------------
 # Slurm helpers
 # --------------------------------------------------------------------------
@@ -247,10 +257,10 @@ def sbatch_header(cluster, job_name, nodes, ntasks_per_node, cpus_per_task,
     return "\n".join(lines) + "\n"
 
 
-def sbatch(script, dependency=None, dry_run=False):
+def sbatch(script, dependency=None, dry_run=False, when="afterok"):
     cmd = ["sbatch", "--parsable"]
     if dependency:
-        cmd.append("--dependency=afterok:%s" % ":".join(dependency))
+        cmd.append("--dependency=%s:%s" % (when, ":".join(dependency)))
     cmd.append(script)
     if dry_run:
         print("    [dry-run] " + " ".join(cmd))
@@ -1019,7 +1029,7 @@ def cmd_probe(args):
 
 def cmd_build(args):
     failed = False
-    for m in machines_for(args.machine):
+    for m in selected_machines(args):
         print(m.name)
         needed = []
         for b in select(m, args):
@@ -1035,7 +1045,7 @@ def cmd_build(args):
 
 def cmd_submit(args):
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    for m in machines_for(args.machine):
+    for m in selected_machines(args):
         print(m.name)
         submitted = {}
         ready = []                      # (benchmark, build job id or None)
@@ -1048,7 +1058,8 @@ def cmd_submit(args):
                 continue
             ready.append((b, dep))
         if args.verify:
-            submit_verify(m, ready, args, stamp)
+            submit_verify_report(
+                m, submit_verify(m, ready, args, stamp), args, stamp)
             continue
         jobs = []               # (shape, time, (benchmark, dep, script, dir))
         for b, dep in ready:
@@ -1099,6 +1110,7 @@ def submit_arrays(machine, jobs, args, stamp):
 def submit_verify(machine, ready, args, stamp):
     """One small job per device running every check for exactly one cycle."""
     cl = machine.cluster
+    jobids = []
     for device in ("cpu", "gpu"):
         chosen = [(b, dep) for b, dep in ready if b["device"] == device]
         if not chosen:
@@ -1115,8 +1127,33 @@ def submit_verify(machine, ready, args, stamp):
             mode="verify", nlim=1,
             step_time=cl.get("verify_step_time", "00:03:00"))
         jobid = sbatch(script, deps or None, args.dry_run)
+        jobids.append(jobid)
         print("  %-26s job %-10s %d steps, %s" % (name, jobid, len(entries),
                                                   run_dir))
+    return jobids
+
+
+def submit_verify_report(machine, jobids, args, stamp):
+    """A tiny job that runs `collect --verify` once every verify job has
+    ended (however it ended), so the PASS/FAIL table is waiting in its
+    output file.  It exits 1 if any step failed, which Slurm mails."""
+    if not jobids or getattr(args, "no_report", False):
+        return
+    cl = machine.cluster
+    run_dir = os.path.join(cl.run_root, machine.name, "verify-report", stamp)
+    os.makedirs(run_dir, exist_ok=True)
+    script = os.path.join(run_dir, "report.sh")
+    with open(script, "w") as f:
+        f.write(sbatch_header(cl, "verify-report", 1, 1, 1, "00:05:00", "cpu",
+                              os.path.join(run_dir, "report.out"),
+                              exclusive=False))
+        f.write("\ncd %s\n%s bench.py collect --verify %s\n" % (
+            shlex.quote(REPO), shlex.quote(sys.executable),
+            shlex.quote(machine.name)))
+    os.chmod(script, 0o755)
+    jobid = sbatch(script, jobids, args.dry_run, when="afterany")
+    print("  %-26s job %-10s %s" % ("verify-report", jobid,
+                                    os.path.join(run_dir, "report.out")))
 
 
 def cmd_collect(args):
@@ -1189,8 +1226,11 @@ def main():
 
     def add_selection(sp):
         sp.add_argument("machine", nargs="*",
-                        help="machine env names or paths (default: all in "
-                             "machines/)")
+                        help="machine env names or paths (default: ask, "
+                             "among the inferred cluster's machines/ files)")
+        sp.add_argument("--cluster", help="cluster whose machines to offer "
+                                          "(default: inferred from Slurm and "
+                                          "the hostname)")
         sp.add_argument("--bench", action="append",
                         help="benchmark name glob, repeatable "
                              "(e.g. 'athenak-gpu-*')")
@@ -1198,7 +1238,7 @@ def main():
         sp.add_argument("--dry-run", action="store_true",
                         help="write scripts but do not call sbatch/build")
 
-    sp = sub.add_parser("setup", aliases=["auto", "hand-hold"],
+    sp = sub.add_parser("setup",
                         help="guided quick start: user.ini, cluster and "
                              "toolchain files, then a check")
     sp.add_argument("--cluster", help="cluster name (default: inferred from "
@@ -1256,6 +1296,9 @@ def main():
                     help="quick check: one small job per device that runs "
                          "each executable and input file for 1 cycle "
                          "(benchmarks.checks)")
+    sp.add_argument("--no-report", action="store_true",
+                    help="with --verify, do not queue the job that runs "
+                         "`collect --verify` afterwards")
     sp.set_defaults(func=cmd_submit)
 
     sp = sub.add_parser("collect", help="parse run logs into results/<cluster>.csv")

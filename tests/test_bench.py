@@ -555,6 +555,26 @@ class TestJobScripts(unittest.TestCase):
             machine=["tiger_Intel-OneAPI_IntelMPI"], bench=None,
             device="cpu", dry_run=True, build_mode=None, time=None,
             rebuild=False, no_build=True, verify=True)
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            bench.cmd_submit(args)
+        runs = os.path.join(self.tmp.name, "runs", self.machine.name)
+        self.assertEqual(
+            sorted(os.path.basename(p)
+                   for p in glob.glob(os.path.join(runs, "*"))),
+            ["verify-cpu", "verify-report"])
+        self.assertIn("--dependency=afterany:DRYRUN", out.getvalue())
+        report = glob.glob(os.path.join(runs, "verify-report", "*",
+                                        "report.sh"))[0]
+        with open(report) as f:
+            self.assertIn("bench.py collect --verify " + self.machine.name,
+                          f.read())
+
+    def test_verify_no_report_queues_only_the_checks(self):
+        args = types.SimpleNamespace(
+            machine=["tiger_Intel-OneAPI_IntelMPI"], bench=None,
+            device="cpu", dry_run=True, build_mode=None, time=None,
+            rebuild=False, no_build=True, verify=True, no_report=True)
         with mock.patch("sys.stdout", io.StringIO()):
             bench.cmd_submit(args)
         runs = os.path.join(self.tmp.name, "runs", self.machine.name)

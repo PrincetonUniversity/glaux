@@ -1,4 +1,4 @@
-"""Guided setup: `./bench.py setup` (aliases `auto`, `hand-hold`).
+"""Guided setup: `./bench.py setup`.
 
 Walks through the README's quick start: your user.ini, the cluster file
 and a toolchain file, then a check of what will run.  Each step is skipped
@@ -1086,17 +1086,38 @@ def step_verify(ctx):
     cmd = "./bench.py submit %s --verify" % names
     if have and ctx.which("sbatch") and ctx.confirm(
             "Run `%s` now?  It first compiles every executable here, on "
-            "the login node, which takes a while." % cmd, False):
+            "the login node, which takes a while." % cmd, True):
         bench.cmd_submit(argparse.Namespace(
             machine=have, bench=None, device=None, dry_run=ctx.dry_run,
             build_mode=None, time=None, rebuild=False, no_build=False,
             verify=True, profiler="none", profile_steps="last"))
-        ui.info("\nWhen the jobs finish:  ./bench.py collect --verify")
+        ui.info("\nWhen the jobs finish, the PASS/FAIL table is in the "
+                "verify-report job's report.out (or run  "
+                "./bench.py collect --verify).")
         return
     if have and not ctx.which("sbatch"):
         ui.info("No sbatch here: run this on the cluster.")
     ui.info("Next:\n  %s\n  ./bench.py collect --verify   (when the jobs "
             "finish)" % cmd)
+
+
+def choose_machines(args, ctx=None):
+    """Names of the machines/<cluster>_<toolchain>.env files that `build`
+    and `submit` should use when none are named: those of the cluster
+    (--cluster, else inferred as in setup), asking which when several."""
+    ctx = ctx or Context(args)
+    cluster = choose_cluster(ctx)
+    found = [m for m in bench.known_machines()
+             if m.startswith(cluster + "_")]
+    if not found:
+        sys.exit("No machines/%s_*.env files: run `./bench.py setup "
+                 "--cluster %s` first." % (cluster, cluster))
+    if len(found) == 1:
+        ui.info("Using %s" % found[0])
+        return found
+    options = [("all %d toolchains" % len(found), found)]
+    options += [(m, [m]) for m in found]
+    return ctx.choose("Which toolchain?", options)
 
 
 def main(args, ctx=None):

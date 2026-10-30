@@ -12,6 +12,99 @@ The name: *glaux* (γλαύξ) is Greek for the little owl, *Athene noctua*,
 the companion and symbol of Athena. The suite keeps a close watch on how
 Athena's codes perform.
 
+## Quick start on a new cluster
+
+### Tooling
+
+`bench.py` needs only Python 3.6+ and its standard library, so the login
+node's `python3` is enough. For colours, tables and arrow-key menus, install
+[rich](https://github.com/Textualize/rich) and
+[questionary](https://github.com/tmbo/questionary) (Python 3.8+) with
+[uv](https://docs.astral.sh/uv/), conda or pip. Output and results are the
+same either way (details in [Python and optional packages](#python-and-optional-packages)):
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh   # once: installs uv (to ~/.local/bin)
+uv run --extra pretty ./bench.py setup            # installs the packages on first use
+# or: conda env create -f environment.yml
+# or: pip install --user rich questionary
+```
+
+### Setup
+
+
+**Guided setup:** on the cluster's login node, `./bench.py setup` walks through steps 1–3 below and asks before
+each change:
+
+- **user.ini.** It creates one from `user.ini.example`, offering your
+  Slurm account from `sacctmgr`, and opens it in an editor you pick.
+- **Cluster.** It guesses the cluster from Slurm or the hostname and
+  writes `machines/<cluster>.cluster` with the node sizes from `sinfo`.
+- **Toolchain.** You pick an MPI module from `module avail`, and it
+  writes `machines/<cluster>_<Compiler>_<MPI>-<version>.env` (e.g.
+  `della_GCC_OpenMPI-4.1.6`) with the matching compiler, HDF5 and, on GPU
+  clusters, CUDA modules. On GPU clusters the default is the CUDA-aware
+  Open MPI built with NVHPC that has the newest CUDA.
+- **Check.** It runs `probe` and `list`, and offers to start
+  `submit --verify`.
+
+It never overwrites a file, and running it again shows what is already
+set up. `--dry-run` prints what it would write. Off the cluster, use it
+with `--cluster` and `--module-avail FILE`, where FILE is saved output of
+`module -t avail 2>&1`; add `--module-show DIR` with saved
+`module show <compiler> 2>&1` output as `DIR/show-<module with / as ->.txt`.
+Modules a compiler module loads itself are loaded explicitly in the env
+file; where `module show` wasn't available, a comment says so. The written files are a starting point:
+`--verify` shows whether the module names and flags work.
+
+By hand:
+
+```bash
+git clone --recursive <this repo> glaux && cd glaux
+# (an existing clone without the codes: git submodule update --init --recursive)
+
+# 1. Your settings (once), then the cluster and at least one toolchain
+cp user.ini.example user.ini                                 # edit: account, mail_user
+cp machines/TEMPLATE.cluster machines/della.cluster          # edit: cores, GPUs
+cp machines/TEMPLATE.env     machines/della_GCC-13_OpenMPI.env  # edit: modules, flags
+
+# 2. Check the node sizes against Slurm, then what will run (add -v for
+#    every srun command line)
+./bench.py probe della
+./bench.py list della_GCC-13_OpenMPI
+
+# 3. Quick check: build, then run every executable on a tiny mesh for
+#    exactly 1 cycle (one short, small job per device), and report PASS/FAIL.
+#    With build_mode = login (the default) every executable is compiled
+#    here first, which takes a while.
+./bench.py submit della_GCC-13_OpenMPI --verify   # also queues a job that
+#    runs `collect --verify` once the checks end; read runs/.../report.out
+./bench.py collect --verify                        # or run it yourself
+
+# 4. Build (on this login node) any missing executables, then submit the runs
+./bench.py submit della_GCC-13_OpenMPI
+./bench.py submit della_GCC-13_OpenMPI --bench 'athenak-gpu-*'   # or a subset
+
+# 5. When jobs finish
+./bench.py collect                 # prints tables, writes results/della.csv
+```
+
+To compare toolchains, add more `della_*.env` files and pass them all to
+`submit`. With no machine named, every `machines/*.env` is used.
+
+Useful options:
+
+| Option | Meaning |
+|---|---|
+| `--verify` | Quick check instead of benchmarks (see below) |
+| `--dry-run` | Write job scripts and print the `sbatch` commands without submitting |
+| `--device cpu\|gpu` | Only CPU or only GPU benchmarks |
+| `--profiler map\|perf-report\|ddt\|nsys\|vtune` | Wrap steps in a profiler |
+| `--profile-steps last\|all\|n064,...` | Which steps get profiled (default: the last, largest one) |
+| `--build-mode login\|job` | Override the cluster's `build_mode` (see below) |
+| `build` | Only build, e.g. to check a new toolchain compiles |
+| `--rebuild` | Rebuild even if `BUILD_OK` exists (e.g. after `git submodule update --remote`) |
+
 ## Layout
 
 ```
@@ -57,80 +150,6 @@ runs/<machine>/arrays/<YYYYmmdd-HHMMSS>/bench-<device>-<nodes>n-<i>.sh   (job ar
 `stellarai_Intel-OneAPI_IntelMPI`. The cluster name is the part before the
 first `_`, so it cannot contain `_` itself, and `machines/<cluster>.cluster`
 must exist for every env file.
-
-## Quick start on a new cluster
-
-**Guided setup:** on the cluster's login node, `./bench.py setup` (also
-`auto` or `hand-hold`) walks through steps 1–3 below and asks before
-each change:
-
-- **user.ini.** It creates one from `user.ini.example`, offering your
-  Slurm account from `sacctmgr`, and opens it in an editor you pick.
-- **Cluster.** It guesses the cluster from Slurm or the hostname and
-  writes `machines/<cluster>.cluster` with the node sizes from `sinfo`.
-- **Toolchain.** You pick an MPI module from `module avail`, and it
-  writes `machines/<cluster>_<Compiler>_<MPI>-<version>.env` (e.g.
-  `della_GCC_OpenMPI-4.1.6`) with the matching compiler, HDF5 and, on GPU
-  clusters, CUDA modules. On GPU clusters the default is the CUDA-aware
-  Open MPI built with NVHPC that has the newest CUDA.
-- **Check.** It runs `probe` and `list`, and offers to start
-  `submit --verify`.
-
-It never overwrites a file, and running it again shows what is already
-set up. `--dry-run` prints what it would write. Off the cluster, use it
-with `--cluster` and `--module-avail FILE`, where FILE is saved output of
-`module -t avail 2>&1`; add `--module-show DIR` with saved
-`module show <compiler> 2>&1` output as `DIR/show-<module with / as ->.txt`.
-Modules a compiler module loads itself are loaded explicitly in the env
-file; where `module show` wasn't available, a comment says so. The written files are a starting point:
-`--verify` shows whether the module names and flags work.
-
-By hand:
-
-```bash
-git clone --recursive <this repo> glaux && cd glaux
-# (an existing clone without the codes: git submodule update --init --recursive)
-
-# 1. Your settings (once), then the cluster and at least one toolchain
-cp user.ini.example user.ini                                 # edit: account, mail_user
-cp machines/TEMPLATE.cluster machines/della.cluster          # edit: cores, GPUs
-cp machines/TEMPLATE.env     machines/della_GCC-13_OpenMPI.env  # edit: modules, flags
-
-# 2. Check the node sizes against Slurm, then what will run (add -v for
-#    every srun command line)
-./bench.py probe della
-./bench.py list della_GCC-13_OpenMPI
-
-# 3. Quick check: build, then run every executable on a tiny mesh for
-#    exactly 1 cycle (one short, small job per device), and report PASS/FAIL.
-#    With build_mode = login (the default) every executable is compiled
-#    here first, which takes a while.
-./bench.py submit della_GCC-13_OpenMPI --verify
-./bench.py collect --verify
-
-# 4. Build (on this login node) any missing executables, then submit the runs
-./bench.py submit della_GCC-13_OpenMPI
-./bench.py submit della_GCC-13_OpenMPI --bench 'athenak-gpu-*'   # or a subset
-
-# 5. When jobs finish
-./bench.py collect                 # prints tables, writes results/della.csv
-```
-
-To compare toolchains, add more `della_*.env` files and pass them all to
-`submit`. With no machine named, every `machines/*.env` is used.
-
-Useful options:
-
-| Option | Meaning |
-|---|---|
-| `--verify` | Quick check instead of benchmarks (see below) |
-| `--dry-run` | Write job scripts and print the `sbatch` commands without submitting |
-| `--device cpu\|gpu` | Only CPU or only GPU benchmarks |
-| `--profiler map\|perf-report\|ddt\|nsys\|vtune` | Wrap steps in a profiler |
-| `--profile-steps last\|all\|n064,...` | Which steps get profiled (default: the last, largest one) |
-| `--build-mode login\|job` | Override the cluster's `build_mode` (see below) |
-| `build` | Only build, e.g. to check a new toolchain compiles |
-| `--rebuild` | Rebuild even if `BUILD_OK` exists (e.g. after `git submodule update --remote`) |
 
 ## Python and optional packages
 
@@ -257,7 +276,11 @@ every rank) are not checked; the first steps of the real benchmarks catch
 them.
 
 `--bench` (matching check names, e.g. `'athenak-*'`) and `--device` narrow
-it down as usual. `./bench.py collect --verify`
+it down as usual. `submit --verify` also queues a small `verify-report` job
+(`afterany` the checks, so it runs even if one fails) whose output
+`runs/<machine>/verify-report/<stamp>/report.out` holds the table; it exits 1,
+which Slurm mails if `mail_user` is set, when a step failed. `--no-report`
+skips it. `./bench.py collect --verify`
 reports the latest verification run of each machine as PASS (exit code 0 and
 exactly 1 cycle), FAIL (with the log to look at) or NOT RUN, and exits non-zero
 unless everything passed. Plain `collect` ignores verification runs.
