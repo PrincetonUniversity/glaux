@@ -558,6 +558,37 @@ class TestJobScripts(unittest.TestCase):
         with open(arrays[0]) as f:
             self.assertIn("#SBATCH --array=0-", f.read())
 
+    def failing_submit(self, keep_going):
+        """cmd_submit with every build failing; returns (exit code, sbatch
+        calls, number of builds tried)."""
+        args = types.SimpleNamespace(
+            machine=["tiger_Intel-OneAPI_IntelMPI"], bench=None, device=None,
+            dry_run=False, build_mode="login", profiler="none",
+            profile_steps="last", time=None, rebuild=True, no_build=False,
+            verify=False, keep_going=keep_going)
+        code = 0
+        with mock.patch("sys.stdout", io.StringIO()), \
+                mock.patch.object(bench, "build_here",
+                                  return_value=bench.BUILD_FAILED) as bh, \
+                mock.patch.object(bench, "sbatch") as sb:
+            try:
+                bench.cmd_submit(args)
+            except SystemExit as e:
+                code = e.code
+        return code, sb.call_count, bh.call_count
+
+    def test_failed_build_stops_submit(self):
+        code, nsbatch, nbuilds = self.failing_submit(keep_going=False)
+        self.assertIn("--keep-going", str(code))
+        self.assertEqual(nsbatch, 0)
+        self.assertEqual(nbuilds, 1)
+
+    def test_keep_going_tries_every_build_then_exits_1(self):
+        code, nsbatch, nbuilds = self.failing_submit(keep_going=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(nsbatch, 0)
+        self.assertGreater(nbuilds, 1)
+
     def test_verify_dry_run_writes_one_job_per_device(self):
         args = types.SimpleNamespace(
             machine=["tiger_Intel-OneAPI_IntelMPI"], bench=None,

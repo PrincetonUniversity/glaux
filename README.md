@@ -104,6 +104,7 @@ Useful options:
 | `--build-mode login\|job` | Override the cluster's `build_mode` (see below) |
 | `build` | Only build, e.g. to check a new toolchain compiles |
 | `--rebuild` | Rebuild even if `BUILD_OK` exists (e.g. after `git submodule update --remote`) |
+| `-k`, `--keep-going` | After a failed build, carry on with the other builds and benchmarks instead of stopping (still exits 1) |
 
 ## Layout
 

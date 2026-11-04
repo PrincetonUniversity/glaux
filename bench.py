@@ -451,6 +451,11 @@ def ensure_build(machine, code, build, args, submitted):
     ncpu = int(cl.get("build_cpus", "8"))
     if build_mode(machine, args) == "login":
         submitted[key] = build_here(code, build, cmd, dest, ncpu, args.dry_run)
+        if (submitted[key] == BUILD_FAILED
+                and not getattr(args, "keep_going", False)):
+            sys.exit("Build %s-%s failed on %s; stopping.  Use --keep-going "
+                     "to carry on past failed builds." % (code, build,
+                                                          machine.name))
         return submitted[key]
 
     device = build_device(code, build)
@@ -1055,6 +1060,7 @@ def cmd_build(args):
 
 def cmd_submit(args):
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    failed = False
     for m in selected_machines(args):
         print(m.name)
         submitted = {}
@@ -1067,6 +1073,7 @@ def cmd_submit(args):
                     b["name"], b["code"], b["build"]))
                 continue
             ready.append((b, dep))
+        failed |= BUILD_FAILED in submitted.values()
         if args.verify:
             submit_verify_report(
                 m, submit_verify(m, ready, args, stamp), args, stamp)
@@ -1089,6 +1096,8 @@ def cmd_submit(args):
             shape = (b["device"],) + job_shape(m, entries, b["device"])
             jobs.append((shape, time, (b, dep, script, run_dir)))
         submit_arrays(m, jobs, args, stamp)
+    if failed:
+        sys.exit(1)
 
 
 def submit_arrays(machine, jobs, args, stamp):
@@ -1282,6 +1291,10 @@ def main():
                         help="build in this shell (login, the default) or as "
                              "Slurm jobs (job); overrides build_mode in the "
                              ".cluster file")
+        sp.add_argument("-k", "--keep-going", action="store_true",
+                        help="after a failed build, carry on with the other "
+                             "builds (and benchmarks) instead of stopping; "
+                             "still exits 1 at the end")
 
     sp = sub.add_parser("build", help="build executables")
     add_selection(sp)
