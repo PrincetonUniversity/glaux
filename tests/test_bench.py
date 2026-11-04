@@ -311,12 +311,12 @@ cores_per_node = 112
 
 class TestUserConfig(unittest.TestCase):
 
-    def cluster(self, user_files):
-        """Cluster "c" read with these {path: text} user files (paths relative
-        to a temporary directory, in USER_CONFIGS order)."""
+    def cluster(self, user_files, name="c"):
+        """Cluster `name` read with these {path: text} user files (paths
+        relative to a temporary directory, in USER_CONFIGS order)."""
         with tempfile.TemporaryDirectory() as d:
             os.mkdir(os.path.join(d, "machines"))
-            with open(os.path.join(d, "machines", "c.cluster"), "w") as f:
+            with open(os.path.join(d, "machines", name + ".cluster"), "w") as f:
                 f.write(CLUSTER_FILE)
             for rel, text in user_files.items():
                 with open(os.path.join(d, rel), "w") as f:
@@ -324,7 +324,7 @@ class TestUserConfig(unittest.TestCase):
             configs = tuple(os.path.join(d, p) for p in ("repo.ini", "home.ini"))
             with mock.patch.object(bench, "MACHINES", os.path.join(d, "machines")), \
                     mock.patch.object(bench, "USER_CONFIGS", configs):
-                return bench.Cluster("c")
+                return bench.Cluster(name)
 
     def test_cluster_specific_sections_override_shared_ones(self):
         cl = self.cluster({"repo.ini": "[slurm]\naccount = a\nmail_user = m\n"
@@ -336,6 +336,14 @@ class TestUserConfig(unittest.TestCase):
                          ("b", "m", "cpu", "/r"))
         self.assertTrue(cl.source["account"].endswith("repo.ini"))
         self.assertTrue(cl.source["cpu_partition"].endswith("c.cluster"))
+
+    def test_node_types_read_their_clusters_sections(self):
+        ini = {"repo.ini": "[c slurm]\naccount = a\nmail_user = m\n"
+                           "[c-amd slurm]\naccount = b\n"}
+        cl = self.cluster(ini, "c-amd")
+        self.assertEqual((cl.get("account"), cl.get("mail_user")), ("b", "m"))
+        self.assertEqual(self.cluster(ini, "c").get("account"), "a")
+        self.assertEqual(bench.cluster_family("c"), ["c"])
 
     def test_first_user_file_wins_with_a_warning(self):
         stderr = io.StringIO()

@@ -79,6 +79,13 @@ def known_clusters():
                   if os.path.basename(p) != "TEMPLATE.cluster")
 
 
+def cluster_family(name):
+    """[cluster, name] for a node type <cluster>-<type> (della-amd), else
+    [name]."""
+    base = name.split("-", 1)[0]
+    return [base, name] if base != name else [name]
+
+
 def known_machines():
     """Names of the machines/<cluster>_<toolchain>.env files."""
     return sorted(os.path.basename(p)[:-len(".env")]
@@ -104,12 +111,15 @@ class Cluster:
         # Where each setting came from, for `list`.
         self.source = dict.fromkeys(list(slurm) + list(paths), path)
         # The user file's [slurm] and [paths] apply to every cluster;
-        # [<cluster> slurm] and [<cluster> paths] to this one only.
+        # [<cluster> slurm] and [<cluster> paths] to this one only.  A node
+        # type of a cluster, <cluster>-<type> (della-amd), also reads its
+        # cluster's sections, before its own.
         user = user_config()
         if user:
             ucfg = read_ini(user)
+            names = cluster_family(name)
             for section, into in (("slurm", slurm), ("paths", paths)):
-                for sec in (section, "%s %s" % (name, section)):
+                for sec in [section] + ["%s %s" % (n, section) for n in names]:
                     if ucfg.has_section(sec):
                         into.update(ucfg[sec])
                         self.source.update(dict.fromkeys(ucfg[sec], user))

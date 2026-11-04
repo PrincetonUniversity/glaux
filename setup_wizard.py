@@ -1104,11 +1104,12 @@ def step_verify(ctx):
 def choose_machines(args, ctx=None):
     """Names of the machines/<cluster>_<toolchain>.env files that `build`
     and `submit` should use when none are named: those of the cluster
-    (--cluster, else inferred as in setup), asking which when several."""
+    (--cluster, else inferred as in setup) and of its node types
+    (<cluster>-<type>_<toolchain>), asking which when several."""
     ctx = ctx or Context(args)
     cluster = choose_cluster(ctx)
     found = [m for m in bench.known_machines()
-             if m.startswith(cluster + "_")]
+             if m.startswith((cluster + "_", cluster + "-"))]
     if not found:
         sys.exit("No machines/%s_*.env files: run `./bench.py setup "
                  "--cluster %s` first." % (cluster, cluster))

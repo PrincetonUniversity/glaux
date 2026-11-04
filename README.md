@@ -307,7 +307,11 @@ every job prints a `WARNING` line if its node has a different core count.
 
 and warns if both exist. `[slurm]` and `[paths]` apply to every cluster;
 `[<cluster> slurm]` and `[<cluster> paths]` to one, and win over the shared
-sections. Any key there overrides the `.cluster` file:
+sections. A node type of a cluster, such as `della-amd` (its own
+`machines/della-amd.cluster`, e.g. with `--constraint=genoa` in `cpu_extra`),
+also reads `[della slurm]` and `[della paths]`, before its own sections; and
+`build`/`submit` on della offer its toolchains too. Any key there overrides
+the `.cluster` file:
 
 ```ini
 [slurm]
