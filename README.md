@@ -25,7 +25,7 @@ same either way (details in [Python and optional packages](#python-and-optional-
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh   # once: installs uv (to ~/.local/bin)
-uv run --extra pretty ./glaux.py setup            # installs the packages on first use
+uv run ./glaux.py setup                           # installs the packages on first use
 # or: conda env create -f environment.yml
 # or: pip install --user rich questionary
 ```
@@ -168,10 +168,14 @@ output gets colors, rules and tables, and `setup`'s menus take arrow
 keys. Either way gives the same results:
 
 ```bash
-uv run --extra pretty ./glaux.py setup          # uv: installs them on first use
+uv sync                                         # uv: installs them (`uv run` does too)
 conda env create -f environment.yml             # conda: the same packages
 pip install --user rich questionary             # or plain pip
 ```
+
+uv installs them by default (`pyproject.toml` makes every extra a default
+group); `uv sync --no-default-groups` or `uv run --no-default-groups ...`
+skips them.
 
 Plain or pretty is decided by the first rule that applies:
 

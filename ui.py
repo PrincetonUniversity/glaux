@@ -44,7 +44,7 @@ _input = input
 # "pretty", "plain", or None to decide from the environment; set by
 # glaux.py's --pretty and --plain.
 _mode = None
-FIX = "uv run --extra pretty ./glaux.py ...  or  pip install rich questionary"
+FIX = "uv run ./glaux.py ...  or  pip install rich questionary"
 
 
 def set_mode(mode):

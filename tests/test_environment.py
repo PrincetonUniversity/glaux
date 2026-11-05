@@ -59,6 +59,25 @@ class TestEnvironment(unittest.TestCase):
             self.assertEqual(f.read(), expected,
                              "run python3 scripts/make_environment.py")
 
+    @unittest.skipUnless(HAVE_TOML, "needs Python 3.11+ or tomli")
+    def test_default_group_installs_every_extra(self):
+        # `uv sync` installs the default group, never extras on its own, so
+        # the group must name every extra or that extra is silently left out.
+        import re
+        toml = make_environment.load_toml(os.path.join(REPO, "pyproject.toml"))
+        extras = set(toml["project"].get("optional-dependencies", {}))
+        names = toml["tool"]["uv"]["default-groups"]
+        self.assertTrue(names, "tool.uv.default-groups is empty")
+        listed = set()
+        for name in names:
+            for req in toml["dependency-groups"][name]:
+                m = re.fullmatch(r"%s\[([^\]]*)\]" % toml["project"]["name"],
+                                 req.replace(" ", ""))
+                self.assertIsNotNone(m, "group %s: %r is not glaux[...]"
+                                     % (name, req))
+                listed |= {e for e in m.group(1).split(",") if e}
+        self.assertEqual(listed, extras)
+
 
 if __name__ == "__main__":
     unittest.main()

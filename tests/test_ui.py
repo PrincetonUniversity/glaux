@@ -306,7 +306,7 @@ class TestMode(unittest.TestCase):
                     mock.patch.object(ui, "_questionary", quest), \
                     mock.patch("sys.stderr", err):
                 ui.set_mode("pretty")
-            for w in words + ["uv run --extra pretty"]:
+            for w in words + ["uv run ./glaux.py"]:
                 self.assertIn(w, err.getvalue())
             if rich_:
                 self.assertNotIn("stays plain", err.getvalue())

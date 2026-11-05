@@ -12,6 +12,7 @@ resolution-markers = [
 name = "glaux"
 version = "0.1.0"
 source = { virtual = "." }
+default-groups = ["default"]
 
 [package.optional-dependencies]
 pretty = [
@@ -21,12 +22,20 @@ pretty = [
     { name = "rich", version = "15.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.9'" },
 ]
 
+[package.dev-dependencies]
+default = [
+    { name = "glaux", extra = ["pretty"] },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "questionary", marker = "python_full_version >= '3.8' and extra == 'pretty'", specifier = ">=1.10" },
     { name = "rich", marker = "python_full_version >= '3.8' and extra == 'pretty'", specifier = ">=12" },
 ]
 provides-extras = ["pretty"]
+
+[package.metadata.requires-dev]
+default = [{ name = "glaux", extras = ["pretty"] }]
 
 [[package]]
 name = "markdown-it-py"

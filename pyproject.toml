@@ -3,8 +3,10 @@
 # declares the optional packages that make the output nicer; everything
 # works without them on the standard library (Python 3.6+).
 #
-#   ./glaux.py ...                              no extras needed
-#   uv run --extra pretty ./glaux.py setup      colors, tables, arrow keys
+#   ./glaux.py ...                  no packages needed
+#   uv sync                         installs every extra: colors, tables,
+#                                   arrow keys (`uv run ./glaux.py ...` too)
+#   uv sync --no-default-groups     opts out: nothing is installed
 #
 # environment.yml (conda) is generated from this file:
 #   python3 scripts/make_environment.py
@@ -25,5 +27,12 @@ pretty = [
     "questionary>=1.10; python_version >= '3.8'",
 ]
 
+[dependency-groups]
+# uv installs extras only when asked (--extra), but installs default groups
+# always.  This group pulls in every extra, so a bare `uv sync` or `uv run`
+# gets them all.  List each new extra here too (a test checks that).
+default = ["glaux[pretty]"]
+
 [tool.uv]
 package = false
+default-groups = ["default"]
