@@ -1,15 +1,34 @@
 # Build trees and run directories (large, machine-specific)
 /builds/
 /runs/
+slurm-*.out
 __pycache__/
 *.pyc
 .DS_Store
+Thumbs.db
 
 # Per-user settings (see user.ini.example)
 /user.ini
 
 # Python environment (uv)
 /.venv/
+*.egg-info/
+
+# Python tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
 
 # Full-resolution artwork sources (only the web-sized JPEG is committed)
 img/*.png
+
+# Editor files
+*.sublime-workspace
+.idea/
+.vscode/
+**.sw[a-p]
+*~
+\#*\#
+.\#*
