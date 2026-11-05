@@ -1,0 +1,58 @@
+# Cluster description for bench.py (INI format, read by Python).
+# One file per cluster: machines/<cluster>.cluster
+# Every machines/<cluster>_*.env file shares these settings.
+#
+# Written by `bench.py setup` from sinfo; check with
+# `./bench.py probe stellar`.
+#
+# This file holds facts about the cluster and is committed.  Per-user
+# settings (Slurm account, mail_user, run_root, ...) go in user.ini instead:
+# see user.ini.example.  $VARS in [slurm] values are expanded.
+
+[slurm]
+# Leave a partition empty to use the cluster default.
+cpu_partition =
+gpu_partition =
+# Extra #SBATCH lines, separated by ';' (e.g. --constraint=intel;--exclusive)
+cpu_extra     = --exclusive
+gpu_extra     = --exclusive
+# Extra srun flags for every run step.
+srun_cpu_flags =
+srun_gpu_flags = --gpus-per-task=1
+# CPU binding for CPU jobs, exported as SLURM_CPU_BIND (srun's --cpu-bind).
+cpu_bind = ldoms
+# Where to compile:
+#   login -- in the shell running bench.py (default; e.g. Princeton RC
+#            clusters, whose compute nodes have no compilers)
+#   job   -- as Slurm jobs on compute nodes (runs depend on them)
+# Override per invocation with --build-mode.  With "login", -xHost and
+# Kokkos_ARCH_NATIVE target the login node's CPU: name the compute nodes'
+# arch explicitly in the .env files if the two differ.
+build_mode    = login
+build_cpus    = 8          # parallel make jobs (keep modest on login nodes)
+build_time    = 00:45:00   # time limit for build jobs (build_mode = job)
+# Verification jobs (submit --verify): time limit and extra #SBATCH lines,
+# e.g. a test/debug QOS for fast turnaround (separate with ';').
+verify_time   = 00:15:00
+# Per-step limit within a verification job, so one hung step fails on
+# its own instead of using up the whole job.
+verify_step_time = 00:03:00
+verify_extra  =
+
+# Full-node steps use every core and GPU listed here; check the numbers
+# with `./bench.py probe <cluster>` on the cluster.
+[cpu]
+cores_per_node = 96        # physical cores per node
+max_nodes      = 4         # largest multi-node CPU run to submit
+
+[gpu]
+# Set gpus_per_node = 0 for a cluster without GPUs.
+gpus_per_node  = 2
+cores_per_node = 128       # cores on a GPU node
+max_nodes      = 2         # largest multi-node GPU run to submit
+
+[paths]
+# Where builds and run directories go (default: inside this repo).  Point
+# run_root at a scratch filesystem; $USER and ~ are expanded.
+# build_root = /scratch/gpfs/$USER/glaux/builds
+# run_root   = /scratch/gpfs/$USER/glaux/runs
