@@ -5,6 +5,8 @@
 #
 # The toolchain's ATHENAK_CPU_CMAKE_FLAGS or ATHENAK_GPU_CMAKE_FLAGS come
 # first; @ATHENAK@ in them is replaced by the AthenaK source directory.
+# ATHENAK_CPU_CXX_FLAGS or ATHENAK_GPU_CXX_FLAGS, if set, are passed whole
+# as -DCMAKE_CXX_FLAGS (so they may contain spaces).
 set -eo pipefail
 
 ENV_FILE=$(realpath "$1"); DEST=$2; DEVICE=$3; shift 3
@@ -15,14 +17,16 @@ source "$ENV_FILE"
 set -u
 
 case $DEVICE in
-  cpu) FLAGS=${ATHENAK_CPU_CMAKE_FLAGS:-} ;;
-  gpu) FLAGS=${ATHENAK_GPU_CMAKE_FLAGS:-} ;;
+  cpu) FLAGS=${ATHENAK_CPU_CMAKE_FLAGS:-}; CXX_FLAGS=${ATHENAK_CPU_CXX_FLAGS:-} ;;
+  gpu) FLAGS=${ATHENAK_GPU_CMAKE_FLAGS:-}; CXX_FLAGS=${ATHENAK_GPU_CXX_FLAGS:-} ;;
   *) echo "device must be cpu or gpu" >&2; exit 2 ;;
 esac
 [[ -n $FLAGS ]] || { echo "No AthenaK $DEVICE flags in $ENV_FILE" >&2; exit 2; }
 FLAGS=${FLAGS//@ATHENAK@/$SRC}
 # shellcheck disable=SC2206  # word splitting is intended
-args=(${FLAGS} "$@")
+args=(${FLAGS})
+[[ -z $CXX_FLAGS ]] || args+=("-DCMAKE_CXX_FLAGS=$CXX_FLAGS")
+args+=("$@")
 
 rm -rf "$DEST/build" "$DEST/athena" "$DEST/BUILD_OK"
 mkdir -p "$DEST"

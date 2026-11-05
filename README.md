@@ -340,6 +340,7 @@ of every build and run job. It loads modules and sets:
 | `ATHENA_HDF5_FLAGS` | e.g. `-hdf5 --hdf5_path=$HDF5DIR`. Enables the I/O benchmark. |
 | `ATHENAK_CPU_CMAKE_FLAGS` | Compiler, MPI, CPU arch. Leave it empty to skip AthenaK on CPU. |
 | `ATHENAK_GPU_CMAKE_FLAGS` | e.g. `nvcc_wrapper` + `-DKokkos_ENABLE_CUDA=ON -DKokkos_ARCH_HOPPER90=ON`. Leave it empty to skip GPU runs. `@ATHENAK@` expands to the AthenaK source dir. |
+| `ATHENAK_CPU_CXX_FLAGS`, `ATHENAK_GPU_CXX_FLAGS` | Optional extra compiler flags, passed whole as `-DCMAKE_CXX_FLAGS` so they may contain spaces, e.g. `-Xcudafe --diag_suppress=20012` to silence an nvcc warning. |
 
 Any other runtime settings (`OMP_PROC_BIND`, `I_MPI_*`, `UCX_*`, …) can go
 in the same file.
