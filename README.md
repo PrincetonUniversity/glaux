@@ -1,5 +1,7 @@
 # glaux: HPC cluster performance gauges with Athena++ and AthenaK
 
+<img src="img/glaux.jpg" align="right" width="260" alt="A little owl perched on an olive branch under a full moon, with a spear and shield behind it">
+
 A small, repeatable benchmark suite for sizing up a new cluster, and for
 comparing compiler/MPI toolchains on it. It builds
 [Athena++](https://github.com/PrincetonUniversity/athena) and
@@ -12,18 +14,21 @@ The name: *glaux* (γλαύξ) is Greek for the little owl, *Athene noctua*,
 the companion and symbol of Athena. The suite keeps a close watch on how
 Athena's codes perform.
 
+Presently Glaux is tested on Princeton Research Computing (PRC) clusters.
+
 ## Quick start on a new cluster
 
 ### Tooling
 
-`glaux.py` needs only Python 3.6+ and its standard library, so the login
-node's `python3` is enough. For colors, tables and arrow-key menus, install
+`glaux.py` needs only Python 3.6+ and its standard library, so the `python3` on
+any PRC login node is enough. For colors, tables and arrow-key menus, install
 [rich](https://github.com/Textualize/rich) and
 [questionary](https://github.com/tmbo/questionary) (Python 3.8+) with
 [uv](https://docs.astral.sh/uv/), conda or pip. Output and results are the
 same either way (details in [Python and optional packages](#python-and-optional-packages)):
 
 ```bash
+git clone --recursive git@github.com:PrincetonUniversity/glaux.git && cd glaux
 curl -LsSf https://astral.sh/uv/install.sh | sh   # once: installs uv (to ~/.local/bin)
 uv run ./glaux.py setup                           # installs the packages on first use
 # or: conda env create -f environment.yml
@@ -37,9 +42,8 @@ uv run ./glaux.py setup                           # installs the packages on fir
 
 ### Setup
 
-
-**Guided setup:** on the cluster's login node, `./glaux.py setup` walks through steps 1–3 below and asks before
-each change:
+**Guided setup:** on the cluster's login node, `./glaux.py setup` walks through
+steps 1–3 below and asks before each change:
 
 - **user.ini.** It creates one from `user.ini.example`, offering your
   Slurm account from `sacctmgr`, and opens it in an editor you pick.
@@ -59,13 +63,14 @@ with `--cluster` and `--module-avail FILE`, where FILE is saved output of
 `module -t avail 2>&1`; add `--module-show DIR` with saved
 `module show <compiler> 2>&1` output as `DIR/show-<module with / as ->.txt`.
 Modules a compiler module loads itself are loaded explicitly in the env
-file; where `module show` wasn't available, a comment says so. The written files are a starting point:
-`--verify` shows whether the module names and flags work.
+file; where `module show` wasn't available, a comment says so. The written
+files are a starting point: `--verify` shows whether the module names and
+flags work.
 
 By hand:
 
 ```bash
-git clone --recursive <this repo> glaux && cd glaux
+git clone --recursive git@github.com:PrincetonUniversity/glaux.git glaux && cd glaux
 # (an existing clone without the codes: git submodule update --init --recursive)
 
 # 1. Your settings (once), then the cluster and at least one toolchain
@@ -160,9 +165,9 @@ must exist for every env file.
 
 ## Python and optional packages
 
-`glaux.py` needs only Python 3.6 or newer and its standard library, so a
-login node's system `python3` runs it as it is. With
-[rich](https://github.com/Textualize/rich) and
+Presently Glaux is tested on PRC clusters. The `glaux.py` script needs only
+Python 3.6 or newer and its standard library, so a PRC login node's system
+`python3` is enough. With [rich](https://github.com/Textualize/rich) and
 [questionary](https://github.com/tmbo/questionary) installed (Python 3.8+),
 output gets colors, rules and tables, and `setup`'s menus take arrow
 keys. Either way gives the same results:
@@ -189,16 +194,17 @@ Plain or pretty is decided by the first rule that applies:
 Pretty output needs the packages: `--pretty` without them says what is
 missing and stays plain. Arrow-key menus also need a real terminal.
 `NO_COLOR` only removes color; tables and menus stay. uv keeps its
-environment in `.venv/`, which is git-ignored. If the repo is in a synced folder (e.g. Dropbox), point
-`UV_PROJECT_ENVIRONMENT` somewhere else.
+environment in `.venv/`, which is git-ignored. If the repo is in a synced
+folder (e.g. Dropbox), point `UV_PROJECT_ENVIRONMENT` somewhere else.
 `environment.yml` is generated from `pyproject.toml` by
 `python3 scripts/make_environment.py`, and a test checks the two agree.
 
 ## The benchmarks
 
-All problems are MHD (HLLD solver, second-order), 3D except the 2D Orszag-Tang runs. Runs stop after a fixed
-number of cycles (`nlim`), so cost doesn't depend on the time step. The
-linear-wave runs size the domain so that every run has the same cubic cells.
+All problems are MHD (HLLD solver, second-order), 3D except the 2D Orszag-Tang
+runs. Runs stop after a fixed number of cycles (`nlim`), so cost doesn't depend
+on the time step. The linear-wave runs size the domain so that every run has
+the same cubic cells.
 
 | Benchmark | Code | What it measures |
 |---|---|---|
@@ -390,9 +396,9 @@ The columns:
   divided by threads per rank so that AthenaK's hybrid sweep compares like
   with like (every other run has one thread per rank). This is weak-scaling
   efficiency for the sweeps and strong-scaling efficiency for the OT runs.
-- `s_per_cycle`: solver time per cycle (CPU time for Athena++, as above). Use it to compare an AMR run
-  with its uniform equivalent: both have the same finest cell size, so they
-  take the same time step.
+- `s_per_cycle`: solver time per cycle (CPU time for Athena++, as above). Use
+  it to compare an AMR run with its uniform equivalent: both have the same
+  finest cell size, so they take the same time step.
 - `wall_s`: wall time of the whole `srun`, including startup. Use it for the
   I/O benchmark.
 - `rss_gb`: peak resident memory of the largest rank, from Slurm accounting

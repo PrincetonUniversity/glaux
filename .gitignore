@@ -10,3 +10,6 @@ __pycache__/
 
 # Python environment (uv)
 /.venv/
+
+# Full-resolution artwork sources (only the web-sized JPEG is committed)
+img/*.png
