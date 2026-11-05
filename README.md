@@ -16,7 +16,7 @@ Athena's codes perform.
 
 ### Tooling
 
-`bench.py` needs only Python 3.6+ and its standard library, so the login
+`glaux.py` needs only Python 3.6+ and its standard library, so the login
 node's `python3` is enough. For colors, tables and arrow-key menus, install
 [rich](https://github.com/Textualize/rich) and
 [questionary](https://github.com/tmbo/questionary) (Python 3.8+) with
@@ -25,15 +25,20 @@ same either way (details in [Python and optional packages](#python-and-optional-
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh   # once: installs uv (to ~/.local/bin)
-uv run --extra pretty ./bench.py setup            # installs the packages on first use
+uv run --extra pretty ./glaux.py setup            # installs the packages on first use
 # or: conda env create -f environment.yml
 # or: pip install --user rich questionary
 ```
 
+> **Renamed:** `glaux.py` was `bench.py`. The old name still works: it prints a
+> deprecation warning to stderr and runs `glaux.py` with the same arguments, so
+> existing commands and job scripts keep running. It will be removed in a
+> future release.
+
 ### Setup
 
 
-**Guided setup:** on the cluster's login node, `./bench.py setup` walks through steps 1–3 below and asks before
+**Guided setup:** on the cluster's login node, `./glaux.py setup` walks through steps 1–3 below and asks before
 each change:
 
 - **user.ini.** It creates one from `user.ini.example`, offering your
@@ -70,23 +75,23 @@ cp machines/TEMPLATE.env     machines/della_GCC-13_OpenMPI.env  # edit: modules,
 
 # 2. Check the node sizes against Slurm, then what will run (add -v for
 #    every srun command line)
-./bench.py probe della
-./bench.py list della_GCC-13_OpenMPI
+./glaux.py probe della
+./glaux.py list della_GCC-13_OpenMPI
 
 # 3. Quick check: build, then run every executable on a tiny mesh for
 #    exactly 1 cycle (one short, small job per device), and report PASS/FAIL.
 #    With build_mode = login (the default) every executable is compiled
 #    here first, which takes a while.
-./bench.py submit della_GCC-13_OpenMPI --verify   # also queues a job that
+./glaux.py submit della_GCC-13_OpenMPI --verify   # also queues a job that
 #    runs `collect --verify` once the checks end; read runs/.../report.out
-./bench.py collect --verify                        # or run it yourself
+./glaux.py collect --verify                        # or run it yourself
 
 # 4. Build (on this login node) any missing executables, then submit the runs
-./bench.py submit della_GCC-13_OpenMPI
-./bench.py submit della_GCC-13_OpenMPI --bench 'athenak-gpu-*'   # or a subset
+./glaux.py submit della_GCC-13_OpenMPI
+./glaux.py submit della_GCC-13_OpenMPI --bench 'athenak-gpu-*'   # or a subset
 
 # 5. When jobs finish
-./bench.py collect                 # prints tables, writes results/della.csv
+./glaux.py collect                 # prints tables, writes results/della.csv
 ```
 
 To compare toolchains, add more `della_*.env` files and pass them all to
@@ -110,7 +115,8 @@ Useful options:
 
 ```
 glaux/
-├── bench.py                 # driver: setup / probe / list / build / submit / collect
+├── glaux.py                 # driver: setup / probe / list / build / submit / collect
+├── bench.py                 # deprecated: the old name for glaux.py; warns, then runs it
 ├── setup_wizard.py          # the guided `setup` (quick start)
 ├── ui.py                    # terminal output, prompts and menus
 ├── benchmarks.py            # what to build and run (edit this to change the suite)
@@ -123,7 +129,7 @@ glaux/
 │   ├── TEMPLATE.cluster
 │   └── TEMPLATE.env                     # documents every variable
 ├── inputs/
-│   ├── athena/              # Athena++ input files (no outputs, sizes set by bench.py)
+│   ├── athena/              # Athena++ input files (no outputs, sizes set by glaux.py)
 │   └── athenak/             # AthenaK input files
 ├── scripts/
 │   ├── build_athena.sh      # configure + make one Athena++ variant
@@ -154,7 +160,7 @@ must exist for every env file.
 
 ## Python and optional packages
 
-`bench.py` needs only Python 3.6 or newer and its standard library, so a
+`glaux.py` needs only Python 3.6 or newer and its standard library, so a
 login node's system `python3` runs it as it is. With
 [rich](https://github.com/Textualize/rich) and
 [questionary](https://github.com/tmbo/questionary) installed (Python 3.8+),
@@ -162,7 +168,7 @@ output gets colors, rules and tables, and `setup`'s menus take arrow
 keys. Either way gives the same results:
 
 ```bash
-uv run --extra pretty ./bench.py setup          # uv: installs them on first use
+uv run --extra pretty ./glaux.py setup          # uv: installs them on first use
 conda env create -f environment.yml             # conda: the same packages
 pip install --user rich questionary             # or plain pip
 ```
@@ -171,7 +177,7 @@ Plain or pretty is decided by the first rule that applies:
 
 | Rule | Output |
 |---|---|
-| `./bench.py --plain ...` or `--pretty ...` (before the command) | as asked |
+| `./glaux.py --plain ...` or `--pretty ...` (before the command) | as asked |
 | `GLAUX_PLAIN` set (not `0`) | plain |
 | `FORCE_COLOR` set (not `0`) | pretty, even into a pipe or log |
 | otherwise | pretty on a terminal, plain in job logs and pipes |
@@ -214,7 +220,7 @@ restart and output files don't collide.
 tasks per node, CPUs and GPUs) into one job array, `runs/<machine>/arrays/
 <stamp>/bench-<device>-<nodes>n-<i>.sh`, with one task per benchmark. A job
 may have its time limit raised by at most a factor of 2
-(`bench.py: ARRAY_TIME_STRETCH`) to join an array: the longest job sets the
+(`glaux.py: ARRAY_TIME_STRETCH`) to join an array: the longest job sets the
 array's limit, every job at least half as long joins it, and the rest form
 further arrays the same way. The grouping is worked out from the benchmark
 definitions on each submit, so nothing needs changing when the benchmarks do.
@@ -236,7 +242,7 @@ Builds (`benchmarks.py: ATHENA_BUILDS / ATHENAK_BUILDS`):
 
 Where builds happen is set by `build_mode` in the `.cluster` file:
 
-- `login` (default): `bench.py` compiles in the current shell before
+- `login` (default): `glaux.py` compiles in the current shell before
   submitting, logging to `builds/<machine>/<code>-<variant>/build.log`. Use
   this where compute nodes have no compilers, e.g. Princeton Research
   Computing clusters. If a build fails, the benchmarks that need it are
@@ -254,7 +260,7 @@ GPU benchmarks for a toolchain without `ATHENAK_GPU_CMAKE_FLAGS`.
 
 ## Verification mode
 
-`./bench.py submit <machine> --verify` checks that every executable builds,
+`./glaux.py submit <machine> --verify` checks that every executable builds,
 starts with each input file it is benchmarked with, and takes a time step,
 without spending hours on benchmarks. It runs the checks in
 `benchmarks.checks()`, not the benchmarks themselves:
@@ -281,7 +287,7 @@ it down as usual. `submit --verify` also queues a small `verify-report` job
 (`afterany` the checks, so it runs even if one fails) whose output
 `runs/<machine>/verify-report/<stamp>/report.out` holds the table; it exits 1,
 which Slurm mails if `mail_user` is set, when a step failed. `--no-report`
-skips it. `./bench.py collect --verify`
+skips it. `./glaux.py collect --verify`
 reports the latest verification run of each machine as PASS (exit code 0 and
 exactly 1 cycle), FAIL (with the log to look at) or NOT RUN, and exits non-zero
 unless everything passed. Plain `collect` ignores verification runs.
@@ -296,12 +302,12 @@ multi-node run to submit. See `TEMPLATE.cluster`. It holds nothing personal.
 Every full-node step uses all of `cores_per_node` (one rank per core) or
 `gpus_per_node` (one rank per GPU), so these must be right: on a 112-core
 node, the intra-node sweep runs 1, 2, 4, …, 64, 112 ranks and the hybrid
-sweep 112×1, 56×2, 28×4, 14×8, 7×16. `./bench.py probe <cluster>`, run on the
+sweep 112×1, 56×2, 28×4, 14×8, 7×16. `./glaux.py probe <cluster>`, run on the
 cluster, compares them with `sinfo` (physical cores, not hyperthreads), and
 every job prints a `WARNING` line if its node has a different core count.
 
 **`user.ini`** (INI, never committed) holds your own settings: Slurm account,
-`mail_user`, and where runs and builds go. `bench.py` reads the first of
+`mail_user`, and where runs and builds go. `glaux.py` reads the first of
 
 1. `user.ini` in the repo (git-ignored), and
 2. `~/.config/glaux/user.ini`,
@@ -326,7 +332,7 @@ verify_extra = --qos=test
 run_root = /scratch/gpfs/$USER/glaux/runs
 ```
 
-`./bench.py list <machine>` prints the account, `mail_user`, `build_root` and
+`./glaux.py list <machine>` prints the account, `mail_user`, `build_root` and
 `run_root` in effect and the file each came from. Without `mail_user`, jobs
 send no mail; without `account`, Slurm uses your default account. A test
 fails if a committed `.cluster` file sets `account` or `mail_user`.
@@ -399,7 +405,7 @@ The submodules track `main`:
 ```bash
 git submodule update --remote --recursive    # pull latest main of both codes
 git commit -am "Bump Athena++/AthenaK"
-./bench.py submit ... --rebuild
+./glaux.py submit ... --rebuild
 ```
 
 The commit used for each run is recorded in the run directory and in the CSV.

@@ -1,4 +1,4 @@
-"""Terminal output and prompts for bench.py and the setup wizard.
+"""Terminal output and prompts for glaux.py and the setup wizard.
 
 Every message, table, question and menu goes through here, so the plain
 standard-library versions below are complete on their own (Python 3.6+,
@@ -9,7 +9,7 @@ this module may import them.
 
 Plain or pretty, first rule that applies:
 
-    1. bench.py --plain / --pretty (set_mode)
+    1. glaux.py --plain / --pretty (set_mode)
     2. GLAUX_PLAIN set and not 0       plain
     3. FORCE_COLOR set and not 0       pretty, even into a pipe or log
     4. otherwise                       pretty only if stdout is a terminal
@@ -42,9 +42,9 @@ _input = input
 
 
 # "pretty", "plain", or None to decide from the environment; set by
-# bench.py's --pretty and --plain.
+# glaux.py's --pretty and --plain.
 _mode = None
-FIX = "uv run --extra pretty ./bench.py ...  or  pip install rich questionary"
+FIX = "uv run --extra pretty ./glaux.py ...  or  pip install rich questionary"
 
 
 def set_mode(mode):

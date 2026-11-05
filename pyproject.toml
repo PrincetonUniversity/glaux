@@ -1,10 +1,10 @@
-# glaux is a directory of scripts, not an installable package: bench.py
+# glaux is a directory of scripts, not an installable package: glaux.py
 # finds machines/, inputs/ and codes/ next to itself.  This file only
 # declares the optional packages that make the output nicer; everything
 # works without them on the standard library (Python 3.6+).
 #
-#   ./bench.py ...                              no extras needed
-#   uv run --extra pretty ./bench.py setup      colors, tables, arrow keys
+#   ./glaux.py ...                              no extras needed
+#   uv run --extra pretty ./glaux.py setup      colors, tables, arrow keys
 #
 # environment.yml (conda) is generated from this file:
 #   python3 scripts/make_environment.py

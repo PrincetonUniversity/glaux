@@ -22,7 +22,7 @@ sys.path.insert(0, REPO)
 # caller's environment would turn it pretty.
 os.environ.pop("FORCE_COLOR", None)
 
-import bench    # noqa: E402
+import glaux    # noqa: E402
 import ui       # noqa: E402
 
 PY_FILES = sorted(glob.glob(os.path.join(REPO, "*.py")) +
@@ -73,12 +73,12 @@ class TestPlainOutput(unittest.TestCase):
         r.update(machine="m_t", job="b", bench="b", run="r1", jobid="7",
                  commit="abc", device="cpu", step="n001", rc=0)
         with mock.patch.object(ui, "plain", return_value=True):
-            _, out = run(bench.print_table, [r, dict(r, step="n002")])
+            _, out = run(glaux.print_table, [r, dict(r, step="n002")])
         lines = out.split("\n")
         self.assertEqual(lines[0], "")
         self.assertEqual(lines[1], "m_t  b  run r1  job 7  (abc, per-rank rates)")
         self.assertTrue(lines[2].startswith("  step          nodes         "))
-        # The %-14s columns bench.py has always printed.
+        # The %-14s columns glaux.py has always printed.
         self.assertEqual(lines[3], "  " + "".join(
             "%-14s" % v for v in ["n001"] + [""] * 11 + [0]))
         self.assertTrue(lines[4].startswith("  n002 "))
@@ -330,18 +330,18 @@ class TestMode(unittest.TestCase):
     def test_bench_flags(self):
         for argv, mode in ((["--plain"], "plain"), (["--pretty"], "pretty"),
                            ([], None)):
-            with mock.patch.object(sys, "argv", ["bench.py"] + argv + [
+            with mock.patch.object(sys, "argv", ["glaux.py"] + argv + [
                         "list", "tiger_Intel-OneAPI_IntelMPI"]), \
                     mock.patch("sys.stdout", io.StringIO()), \
                     mock.patch("sys.stderr", io.StringIO()):
-                bench.main()
+                glaux.main()
             with self.subTest(argv=argv):
                 self.assertEqual(ui._mode, mode)
-        with mock.patch.object(sys, "argv", ["bench.py", "--plain",
+        with mock.patch.object(sys, "argv", ["glaux.py", "--plain",
                                              "--pretty", "list"]), \
                 mock.patch("sys.stderr", io.StringIO()):
             with self.assertRaises(SystemExit):
-                bench.main()
+                glaux.main()
 
     @unittest.skipIf(ui._rich is None, "rich is not installed")
     def test_pretty_colors_a_pipe(self):

@@ -1,4 +1,4 @@
-"""Benchmark definitions for bench.py.
+"""Benchmark definitions for glaux.py.
 
 This is the file to edit to add, remove or resize benchmarks.
 

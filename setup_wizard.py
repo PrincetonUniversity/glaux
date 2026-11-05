@@ -1,4 +1,4 @@
-"""Guided setup: `./bench.py setup`.
+"""Guided setup: `./glaux.py setup`.
 
 Walks through the README's quick start: your user.ini, the cluster file
 and a toolchain file, then a check of what will run.  Each step is skipped
@@ -19,7 +19,7 @@ import socket
 import subprocess
 import sys
 
-import bench
+import glaux
 import ui
 
 
@@ -99,7 +99,7 @@ def user_ini_text(example, cluster, account="", mail_user=""):
 def user_ini_problems(path):
     """What is wrong with a user.ini: parse errors and placeholders."""
     try:
-        cfg = bench.read_ini(path)
+        cfg = glaux.read_ini(path)
     except Exception as e:         # configparser has many error classes
         return ["%s does not parse: %s" % (path, e)]
     out = []
@@ -189,7 +189,7 @@ def most_common(items):
 
 
 def cluster_values(nodes):
-    """Settings for a .cluster file from bench.sinfo_nodes(): the most
+    """Settings for a .cluster file from glaux.sinfo_nodes(): the most
     common CPU-node and GPU-node shapes, and the partition holding most GPU
     nodes unless that is the default one.  {(section, key): value}, plus
     the GPU type under ("gpu", "type")."""
@@ -233,8 +233,8 @@ def cluster_file_text(template, cluster, values):
     """TEMPLATE.cluster filled in for `cluster` (from sinfo if `values`)."""
     text = template.replace(
         "# Copy to machines/<cluster>.cluster and fill in.",
-        "# Written by `bench.py setup`%s; check with\n"
-        "# `./bench.py probe %s`." % (" from sinfo" if values else
+        "# Written by `glaux.py setup`%s; check with\n"
+        "# `./glaux.py probe %s`." % (" from sinfo" if values else
                                       " (fill in cores and GPUs)", cluster))
     return set_ini_values(text, values)
 
@@ -242,7 +242,7 @@ def cluster_file_text(template, cluster, values):
 def cluster_problems(path):
     """What is wrong with a .cluster file."""
     try:
-        cfg = bench.read_ini(path)
+        cfg = glaux.read_ini(path)
         cores = cfg.getint("cpu", "cores_per_node")
         cfg.getint("gpu", "gpus_per_node", fallback=0)
     except Exception as e:         # configparser has many error classes
@@ -603,8 +603,8 @@ def with_cuda(tc, cuda, arch=None):
 
 def env_file_text(template, machine, tc):
     """TEMPLATE.env filled in for a toolchain."""
-    header = ("# Toolchain %s: written by `bench.py setup` from `module "
-              "avail`.\n# Check it with ./bench.py submit %s --verify."
+    header = ("# Toolchain %s: written by `glaux.py setup` from `module "
+              "avail`.\n# Check it with ./glaux.py submit %s --verify."
               % (tc.name, machine))
     text = re.sub(r"(?s)\A#!/usr/bin/env bash\n.*?\n\n",
                   "#!/usr/bin/env bash\n%s\n\n" % header, template)
@@ -679,7 +679,7 @@ class Context:
         self.hostname = socket.gethostname() if hostname is None else hostname
         self.slurm_confs = [p for p in (self.env.get("SLURM_CONF"),)
                             + SLURM_CONFS if p]
-        self.nodes = None           # bench.sinfo_nodes(), once read
+        self.nodes = None           # glaux.sinfo_nodes(), once read
         self.interactive = (sys.stdin.isatty() if interactive is None
                             else interactive)
         self.editor = None          # argv, once chosen
@@ -766,12 +766,12 @@ def step_submodules(ctx):
     missing = [p for p in ("codes/athena/configure.py",
                            "codes/athenak/CMakeLists.txt",
                            "codes/athenak/kokkos/CMakeLists.txt")
-               if not os.path.exists(os.path.join(bench.REPO, p))]
+               if not os.path.exists(os.path.join(glaux.REPO, p))]
     if not missing:
         ui.info("Athena++ and AthenaK are checked out.")
         return
     ui.info("Missing: %s" % ", ".join(missing))
-    cmd = ["git", "-C", bench.REPO, "submodule", "update", "--init",
+    cmd = ["git", "-C", glaux.REPO, "submodule", "update", "--init",
            "--recursive"]
     if not ctx.confirm("Run `%s`?" % " ".join(cmd[3:]), True):
         return
@@ -808,7 +808,7 @@ def choose_cluster(ctx):
         guess, why = infer_cluster(ctx.env, ctx.hostname, slurm_texts(ctx))
         ui.info("Best guess: %s (%s)" % (guess or "none", why))
         ui.info("Clusters with a machines/ file: %s"
-                % (", ".join(bench.known_clusters()) or "none"))
+                % (", ".join(glaux.known_clusters()) or "none"))
         name = None
         if not guess and not ctx.interactive:
             sys.exit("Cannot guess the cluster: pass --cluster")
@@ -834,13 +834,13 @@ def guess_account(ctx):
 
 
 def read_nodes(ctx):
-    """bench.sinfo_nodes() for the whole cluster ({} without Slurm)."""
+    """glaux.sinfo_nodes() for the whole cluster ({} without Slurm)."""
     if ctx.nodes is None:
         ctx.nodes = {}
         if ctx.which("sinfo"):
-            rc, out = ctx.run(bench.sinfo_cmd())
+            rc, out = ctx.run(glaux.sinfo_cmd())
             if rc == 0:
-                ctx.nodes = bench.sinfo_nodes(out)
+                ctx.nodes = glaux.sinfo_nodes(out)
             else:
                 ui.warn("sinfo failed: %s" % out.strip())
     return ctx.nodes
@@ -850,15 +850,15 @@ def step_cluster_file(ctx, cluster):
     """Make machines/<cluster>.cluster if needed.  Returns its GPU facts,
     {"gpus": per node, "type": e.g. "h100"}."""
     ui.heading("Cluster file")
-    path = os.path.join(bench.MACHINES, cluster + ".cluster")
+    path = os.path.join(glaux.MACHINES, cluster + ".cluster")
     nodes = read_nodes(ctx)
     values = cluster_values(nodes) if nodes else {}
     gpu_type = values.pop(("gpu", "type"), "")
     if os.path.exists(path):
-        cfg = bench.read_ini(path)
+        cfg = glaux.read_ini(path)
         gpus = cfg.getint("gpu", "gpus_per_node", fallback=0)
         ui.info("%s exists: %s cores/node, %d GPUs/node" % (
-            os.path.relpath(path, bench.REPO),
+            os.path.relpath(path, glaux.REPO),
             cfg.get("cpu", "cores_per_node", fallback="?"), gpus))
         return {"gpus": gpus, "type": gpu_type}
     if nodes:
@@ -871,14 +871,14 @@ def step_cluster_file(ctx, cluster):
             if values[("gpu", "gpus_per_node")] else "no GPU nodes"))
     else:
         ui.info("No sinfo here, so fill in cores and GPUs per node by hand.")
-    with open(os.path.join(bench.MACHINES, "TEMPLATE.cluster")) as f:
+    with open(os.path.join(glaux.MACHINES, "TEMPLATE.cluster")) as f:
         template = f.read()
     ctx.write(path, cluster_file_text(template, cluster, values))
     ctx.edit(path, cluster_problems)
     if ctx.dry_run or not os.path.exists(path):
         gpus = values.get(("gpu", "gpus_per_node"), 0)
     else:
-        gpus = bench.read_ini(path).getint("gpu", "gpus_per_node",
+        gpus = glaux.read_ini(path).getint("gpu", "gpus_per_node",
                                            fallback=0)
     return {"gpus": gpus, "type": gpu_type}
 
@@ -931,7 +931,7 @@ def env_problems(path):
     rc, out = run_cmd(["bash", "-n", path])
     if rc:
         return ["%s: %s" % (path, out.strip())]
-    flags = bench.read_env_vars(path, ("ATHENA_CONFIGURE_FLAGS",
+    flags = glaux.read_env_vars(path, ("ATHENA_CONFIGURE_FLAGS",
                                        "ATHENAK_CPU_CMAKE_FLAGS",
                                        "ATHENAK_GPU_CMAKE_FLAGS"))
     if not any(flags.values()):
@@ -997,7 +997,7 @@ def pick_toolchain(ctx, modules, gpu):
 def step_toolchains(ctx, cluster, gpu):
     """Write one or more machines/<cluster>_<toolchain>.env files."""
     ui.heading("Toolchains")
-    have = [m for m in bench.known_machines()
+    have = [m for m in glaux.known_machines()
             if m.split("_", 1)[0] == cluster]
     ctx.machines += have
     if have:
@@ -1012,19 +1012,19 @@ def step_toolchains(ctx, cluster, gpu):
         name = "%s_%s" % (cluster, tc.name if tc else "GCC_OpenMPI")
         while True:
             name = ctx.ask("Machine name", name)
-            path = os.path.join(bench.MACHINES, name + ".env")
+            path = os.path.join(glaux.MACHINES, name + ".env")
             if not name.startswith(cluster + "_") or "/" in name:
                 ui.warn("the name must start with %s_" % cluster)
             elif os.path.exists(path):
                 what = ctx.choose("%s exists:" % os.path.relpath(
-                    path, bench.REPO), [("use it", "use"), ("edit it", "edit"),
+                    path, glaux.REPO), [("use it", "use"), ("edit it", "edit"),
                                         ("pick another name", "rename")])
                 if what == "edit":
                     ctx.edit(path, env_problems)
                 if what != "rename":
                     break
             else:
-                with open(os.path.join(bench.MACHINES, "TEMPLATE.env")) as f:
+                with open(os.path.join(glaux.MACHINES, "TEMPLATE.env")) as f:
                     template = f.read()
                 ctx.write(path, env_file_text(template, name, tc)
                           if tc else template)
@@ -1038,7 +1038,7 @@ def step_toolchains(ctx, cluster, gpu):
 
 def step_user_ini(ctx, cluster):
     ui.heading("Your settings (user.ini)")
-    path = bench.user_config()
+    path = glaux.user_config()
     if path:
         ui.info("Using %s" % path)
         for p in user_ini_problems(path):
@@ -1046,7 +1046,7 @@ def step_user_ini(ctx, cluster):
         if ctx.confirm("Edit it?", False):
             ctx.edit(path, user_ini_problems)
         return
-    home, repo = [os.path.expanduser(p) for p in reversed(bench.USER_CONFIGS)]
+    home, repo = [os.path.expanduser(p) for p in reversed(glaux.USER_CONFIGS)]
     path = ctx.choose("Where should your user.ini go?", [
         ("%s (survives a fresh clone)" % home, home),
         ("%s (this clone only, git-ignored)" % repo, repo)])
@@ -1056,7 +1056,7 @@ def step_user_ini(ctx, cluster):
     mail = ctx.ask("Email for failed-job mail (blank: none)",
                    "%s@princeton.edu" % user
                    if user and cluster in PRC_CLUSTERS else "")
-    with open(os.path.join(bench.REPO, "user.ini.example")) as f:
+    with open(os.path.join(glaux.REPO, "user.ini.example")) as f:
         example = f.read()
     ctx.write(path, user_ini_text(example, cluster, account, mail))
     if not ctx.dry_run:
@@ -1065,39 +1065,39 @@ def step_user_ini(ctx, cluster):
 
 def step_check(ctx, cluster):
     ui.heading("Check")
-    if os.path.exists(os.path.join(bench.MACHINES, cluster + ".cluster")) \
+    if os.path.exists(os.path.join(glaux.MACHINES, cluster + ".cluster")) \
             and ctx.which("sinfo"):
-        bench.cmd_probe(argparse.Namespace(cluster=[cluster]))
+        glaux.cmd_probe(argparse.Namespace(cluster=[cluster]))
     have = [m for m in ctx.machines if os.path.exists(
-        os.path.join(bench.MACHINES, m + ".env"))]
+        os.path.join(glaux.MACHINES, m + ".env"))]
     if not have:
         ui.info("Nothing to check yet%s." % (
             " (dry run: no files written)" if ctx.dry_run else ""))
         return
-    bench.cmd_list(argparse.Namespace(machine=have, verbose=False))
+    glaux.cmd_list(argparse.Namespace(machine=have, verbose=False))
 
 
 def step_verify(ctx):
     """Offer `submit --verify` for the machines set up, and say what next."""
     ui.heading("Verify")
     have = [m for m in ctx.machines if os.path.exists(
-        os.path.join(bench.MACHINES, m + ".env"))]
+        os.path.join(glaux.MACHINES, m + ".env"))]
     names = " ".join(have or ctx.machines) or "<machine>"
-    cmd = "./bench.py submit %s --verify" % names
+    cmd = "./glaux.py submit %s --verify" % names
     if have and ctx.which("sbatch") and ctx.confirm(
             "Run `%s` now?  It first compiles every executable here, on "
             "the login node, which takes a while." % cmd, True):
-        bench.cmd_submit(argparse.Namespace(
+        glaux.cmd_submit(argparse.Namespace(
             machine=have, bench=None, device=None, dry_run=ctx.dry_run,
             build_mode=None, time=None, rebuild=False, no_build=False,
             verify=True, profiler="none", profile_steps="last"))
         ui.info("\nWhen the jobs finish, the PASS/FAIL table is in the "
                 "verify-report job's report.out (or run  "
-                "./bench.py collect --verify).")
+                "./glaux.py collect --verify).")
         return
     if have and not ctx.which("sbatch"):
         ui.info("No sbatch here: run this on the cluster.")
-    ui.info("Next:\n  %s\n  ./bench.py collect --verify   (when the jobs "
+    ui.info("Next:\n  %s\n  ./glaux.py collect --verify   (when the jobs "
             "finish)" % cmd)
 
 
@@ -1108,10 +1108,10 @@ def choose_machines(args, ctx=None):
     (<cluster>-<type>_<toolchain>), asking which when several."""
     ctx = ctx or Context(args)
     cluster = choose_cluster(ctx)
-    found = [m for m in bench.known_machines()
+    found = [m for m in glaux.known_machines()
              if m.startswith((cluster + "_", cluster + "-"))]
     if not found:
-        sys.exit("No machines/%s_*.env files: run `./bench.py setup "
+        sys.exit("No machines/%s_*.env files: run `./glaux.py setup "
                  "--cluster %s` first." % (cluster, cluster))
     if len(found) == 1:
         ui.info("Using %s" % found[0])

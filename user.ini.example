@@ -1,10 +1,10 @@
-# Per-user settings for bench.py (INI format).  Copy to one of
+# Per-user settings for glaux.py (INI format).  Copy to one of
 #
 #   user.ini                    in this repo (gitignored), or
 #   ~/.config/glaux/user.ini    survives a fresh clone
 #
-# If both exist, the repo's user.ini is used and bench.py warns.  Keys here
-# override machines/<cluster>.cluster.  `./bench.py list <machine>` shows the
+# If both exist, the repo's user.ini is used and glaux.py warns.  Keys here
+# override machines/<cluster>.cluster.  `./glaux.py list <machine>` shows the
 # account, mail_user and paths in effect and which file each came from.
 # $VARS in [slurm] values are expanded; $USER and ~ in [paths].
 

@@ -18,7 +18,7 @@ sys.path.insert(0, REPO)
 # caller's environment would turn it pretty.
 os.environ.pop("FORCE_COLOR", None)
 
-import bench            # noqa: E402
+import glaux            # noqa: E402
 import setup_wizard as sw   # noqa: E402
 import ui               # noqa: E402
 
@@ -90,7 +90,7 @@ class TestUserIni(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(sw.user_ini_text(self.example(), "tiger", "grp",
                                          "me@princeton.edu"))
-            cfg = bench.read_ini(path)
+            cfg = glaux.read_ini(path)
             self.assertEqual(cfg["tiger slurm"]["account"], "grp")
             self.assertEqual(cfg["slurm"]["mail_user"], "me@princeton.edu")
             self.assertEqual(sw.user_ini_problems(path), [])
@@ -100,7 +100,7 @@ class TestUserIni(unittest.TestCase):
             path = os.path.join(d, "user.ini")
             with open(path, "w") as f:
                 f.write(sw.user_ini_text(self.example(), "tiger"))
-            cfg = bench.read_ini(path)
+            cfg = glaux.read_ini(path)
             self.assertFalse(cfg.has_section("tiger slurm"))
             self.assertFalse(cfg.has_option("slurm", "mail_user"))
             self.assertEqual(sw.user_ini_problems(path), [])
@@ -163,12 +163,12 @@ della-g3|2:32:1|gpu:a100:2|gpu
 class TestClusterFile(unittest.TestCase):
 
     def test_sinfo_nodes(self):
-        nodes = bench.sinfo_nodes(SINFO)
+        nodes = glaux.sinfo_nodes(SINFO)
         self.assertEqual(nodes["della-r1c2"], (112, 0, "", {"cpu*", "all"}))
         self.assertEqual(nodes["della-g3"], (64, 2, "a100", {"gpu"}))
 
     def test_values_from_the_most_common_shapes(self):
-        values = sw.cluster_values(bench.sinfo_nodes(SINFO))
+        values = sw.cluster_values(glaux.sinfo_nodes(SINFO))
         self.assertEqual(values, {
             ("cpu", "cores_per_node"): 112, ("gpu", "gpus_per_node"): 4,
             ("gpu", "cores_per_node"): 96, ("gpu", "type"): "h100",
@@ -176,12 +176,12 @@ class TestClusterFile(unittest.TestCase):
 
     def test_gpus_in_the_default_partition_need_none(self):
         text = "n1|2:32:1|(null)|all*\ng1|2:32:1|gpu:4|all*\n"
-        values = sw.cluster_values(bench.sinfo_nodes(text))
+        values = sw.cluster_values(glaux.sinfo_nodes(text))
         self.assertEqual(values[("slurm", "gpu_partition")], "")
         self.assertEqual(values[("gpu", "type")], "")
 
     def test_no_gpus(self):
-        values = sw.cluster_values(bench.sinfo_nodes("n|1:8:2|(null)|a*\n"))
+        values = sw.cluster_values(glaux.sinfo_nodes("n|1:8:2|(null)|a*\n"))
         self.assertEqual(values, {("cpu", "cores_per_node"): 8,
                                   ("gpu", "gpus_per_node"): 0})
 
@@ -195,13 +195,13 @@ class TestClusterFile(unittest.TestCase):
     def test_generated_file_reads_back(self):
         with open(os.path.join(REPO, "machines", "TEMPLATE.cluster")) as f:
             template = f.read()
-        values = sw.cluster_values(bench.sinfo_nodes(SINFO))
+        values = sw.cluster_values(glaux.sinfo_nodes(SINFO))
         values.pop(("gpu", "type"))
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "della.cluster")
             with open(path, "w") as f:
                 f.write(sw.cluster_file_text(template, "della", values))
-            cfg = bench.read_ini(path)
+            cfg = glaux.read_ini(path)
             self.assertEqual(cfg.getint("cpu", "cores_per_node"), 112)
             self.assertEqual(cfg.getint("gpu", "cores_per_node"), 96)
             self.assertEqual(cfg.get("slurm", "gpu_partition"), "gpu")
@@ -601,7 +601,7 @@ class TestModuleShow(unittest.TestCase):
 
 class SetupCase(unittest.TestCase):
     """A scratch copy of machines/ and user.ini paths in a tempdir, with
-    bench patched to use them."""
+    glaux patched to use them."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -611,7 +611,7 @@ class SetupCase(unittest.TestCase):
         shutil.copytree(os.path.join(REPO, "machines"), self.machines)
         self.configs = (os.path.join(self.dir, "repo", "user.ini"),
                         os.path.join(self.dir, "home", "user.ini"))
-        for target, value in ((bench, {"MACHINES": self.machines,
+        for target, value in ((glaux, {"MACHINES": self.machines,
                                        "USER_CONFIGS": self.configs}),):
             p = mock.patch.multiple(target, **value)
             p.start()
@@ -639,7 +639,7 @@ class TestUserIniStep(SetupCase):
         ctx = self.context(["", "grp", "", "n"])
         with quiet():
             sw.step_user_ini(ctx, "tiger")
-        cfg = bench.read_ini(self.configs[1])
+        cfg = glaux.read_ini(self.configs[1])
         self.assertEqual(cfg["tiger slurm"]["account"], "grp")
         self.assertEqual(cfg["slurm"]["mail_user"], "me@princeton.edu")
         self.assertFalse(os.path.exists(self.configs[0]))
@@ -735,7 +735,7 @@ class TestClusterSteps(SetupCase):
         with quiet():
             gpu = sw.step_cluster_file(ctx, "della")
         self.assertEqual(gpu, {"gpus": 4, "type": "h100"})
-        cl = bench.Cluster("della")
+        cl = glaux.Cluster("della")
         self.assertEqual((cl.cores_per_node, cl.gpus_per_node,
                           cl.gpu_cores_per_node, cl.get("gpu_partition")),
                          (112, 4, 96, "gpu"))
@@ -764,7 +764,7 @@ class TestClusterSteps(SetupCase):
 class TestToolchainStep(SetupCase):
 
     def env_flags(self, name):
-        m = bench.Machine(name)
+        m = glaux.Machine(name)
         return m, m.vars
 
     def write_cluster(self, name, text):
@@ -898,7 +898,7 @@ class TestToolchainStep(SetupCase):
         path = os.path.join(self.dir, "x.env")
         with open(path, "w") as f:
             f.write(sw.env_file_text(template, "x_y", tc))
-        return bench.read_env_vars(path, names)
+        return glaux.read_env_vars(path, names)
 
     def test_generated_flags_match_the_hand_made_files(self):
         # tiger's Intel file and stellarai's CUDA file were written by hand.
@@ -913,7 +913,7 @@ class TestToolchainStep(SetupCase):
             with self.subTest(machine=machine):
                 self.assertEqual(
                     self.generated_flags(mpi, names, arch),
-                    bench.read_env_vars(os.path.join(
+                    glaux.read_env_vars(os.path.join(
                         REPO, "machines", machine + ".env"), names))
 
 
@@ -940,8 +940,8 @@ class TestWholeSetup(SetupCase):
                            which=which, run=run, module_avail=DELLA_TERSE)
         ctx.slurm_confs = []
         out = io.StringIO()
-        with mock.patch.object(bench, "cmd_submit") as submit, \
-                mock.patch.object(bench, "cmd_probe") as probe, \
+        with mock.patch.object(glaux, "cmd_submit") as submit, \
+                mock.patch.object(glaux, "cmd_probe") as probe, \
                 mock.patch("sys.stdout", out), \
                 mock.patch("sys.stderr", io.StringIO()):
             sw.main(types.SimpleNamespace(), ctx)
@@ -949,9 +949,9 @@ class TestWholeSetup(SetupCase):
         self.assertEqual((args.machine, args.verify, args.dry_run),
                          (["della_NVHPC-CUDA_OpenMPI-4.1.8"], True, False))
         probe.assert_called_once()
-        cfg = bench.read_ini(self.configs[1])
+        cfg = glaux.read_ini(self.configs[1])
         self.assertEqual(cfg["della slurm"]["account"], "astro")
-        cl = bench.Cluster("della")
+        cl = glaux.Cluster("della")
         self.assertEqual((cl.get("account"), cl.cores_per_node,
                           cl.gpus_per_node), ("astro", 112, 4))
         self.assertIn("della_NVHPC-CUDA_OpenMPI-4.1.8", out.getvalue())

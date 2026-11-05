@@ -2,7 +2,7 @@
 problem   = 3D MHD linear wave with HDF5 output -- I/O benchmark
 configure = --prob=linear_wave -b --flux=hlld -mpi -hdf5
 # Mesh size, MeshBlock size, domain extents, nlim and num_threads are
-# overridden on the command line by bench.py so that every run has cubic
+# overridden on the command line by glaux.py so that every run has cubic
 # cells and a fixed amount of work per rank.
 
 <job>

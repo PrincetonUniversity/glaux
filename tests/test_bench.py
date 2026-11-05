@@ -1,4 +1,4 @@
-"""Checks for bench.py and benchmarks.py that need no cluster.
+"""Checks for glaux.py and benchmarks.py that need no cluster.
 
     python3 -m unittest discover tests
 """
@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import types
@@ -21,7 +22,7 @@ sys.path.insert(0, REPO)
 # caller's environment would turn it pretty.
 os.environ.pop("FORCE_COLOR", None)
 
-import bench        # noqa: E402
+import glaux        # noqa: E402
 import benchmarks   # noqa: E402
 
 # (cores/node, max_nodes, GPUs/node, GPU max_nodes): a spread of node shapes.
@@ -194,7 +195,7 @@ class TestParse(unittest.TestCase):
                 f.write(log)
             with open(os.path.join(d, "n001.time"), "w") as f:
                 f.write("rc=0 start=100.0 end=103.5\n")
-            return bench.parse_step(d, {"label": "n001"})
+            return glaux.parse_step(d, {"label": "n001"})
 
     def test_athena(self):
         r = self.parse(ATHENA_LOG)
@@ -224,26 +225,26 @@ SACCT = """\
 class TestMemory(unittest.TestCase):
 
     def test_rss_bytes(self):
-        self.assertEqual(bench.rss_bytes("2048K"), 2 * 1024**2)
-        self.assertEqual(bench.rss_bytes("1.5G"), 1.5 * 1024**3)
-        self.assertEqual(bench.rss_bytes("0"), 0)
-        self.assertIsNone(bench.rss_bytes(""))
+        self.assertEqual(glaux.rss_bytes("2048K"), 2 * 1024**2)
+        self.assertEqual(glaux.rss_bytes("1.5G"), 1.5 * 1024**3)
+        self.assertEqual(glaux.rss_bytes("0"), 0)
+        self.assertIsNone(glaux.rss_bytes(""))
 
     def test_parse_sacct_keeps_numbered_steps(self):
-        self.assertEqual(bench.parse_sacct(SACCT),
+        self.assertEqual(glaux.parse_sacct(SACCT),
                          {0: 1.5 * 1024**3, 1: 3.25 * 1024**3})
 
     def test_parse_sacct_reads_array_task_steps(self):
         text = SACCT.replace("12345", "12340_5")
-        self.assertEqual(bench.parse_sacct(text),
+        self.assertEqual(glaux.parse_sacct(text),
                          {0: 1.5 * 1024**3, 1: 3.25 * 1024**3})
 
     def test_latest_jobid_is_numeric(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(bench.latest_jobid(d), "")
+            self.assertEqual(glaux.latest_jobid(d), "")
             for name in ("slurm-999.out", "slurm-1000.out", "slurm-x.out"):
                 open(os.path.join(d, name), "w").close()
-            self.assertEqual(bench.latest_jobid(d), "1000")
+            self.assertEqual(glaux.latest_jobid(d), "1000")
 
     def test_collect_reports_rss_per_step(self):
         steps = [fake_step("amr", 1, 64), fake_step("uniform", 2, 64)]
@@ -278,7 +279,7 @@ def collect_fake_run(steps, zcps=None):
                 with open(os.path.join(run, s["label"] + ".log"), "w") as f:
                     f.write("time=1.0 cycle=10\n"
                             "zone-cycles/cpu_second = %g\n" % zcps[s["label"]])
-        return bench.collect_rows(root)
+        return glaux.collect_rows(root)
 
 
 class TestRates(unittest.TestCase):
@@ -322,9 +323,9 @@ class TestUserConfig(unittest.TestCase):
                 with open(os.path.join(d, rel), "w") as f:
                     f.write(text)
             configs = tuple(os.path.join(d, p) for p in ("repo.ini", "home.ini"))
-            with mock.patch.object(bench, "MACHINES", os.path.join(d, "machines")), \
-                    mock.patch.object(bench, "USER_CONFIGS", configs):
-                return bench.Cluster(name)
+            with mock.patch.object(glaux, "MACHINES", os.path.join(d, "machines")), \
+                    mock.patch.object(glaux, "USER_CONFIGS", configs):
+                return glaux.Cluster(name)
 
     def test_cluster_specific_sections_override_shared_ones(self):
         cl = self.cluster({"repo.ini": "[slurm]\naccount = a\nmail_user = m\n"
@@ -343,7 +344,7 @@ class TestUserConfig(unittest.TestCase):
         cl = self.cluster(ini, "c-amd")
         self.assertEqual((cl.get("account"), cl.get("mail_user")), ("b", "m"))
         self.assertEqual(self.cluster(ini, "c").get("account"), "a")
-        self.assertEqual(bench.cluster_family("c"), ["c"])
+        self.assertEqual(glaux.cluster_family("c"), ["c"])
 
     def test_first_user_file_wins_with_a_warning(self):
         stderr = io.StringIO()
@@ -358,7 +359,7 @@ class TestUserConfig(unittest.TestCase):
         self.assertEqual(cl.get("account"), "home")
 
     def test_example_user_file_sets_no_placeholders(self):
-        cfg = bench.read_ini(os.path.join(REPO, "user.ini.example"))
+        cfg = glaux.read_ini(os.path.join(REPO, "user.ini.example"))
         for sec in cfg.sections():
             for key, value in cfg[sec].items():
                 with self.subTest(section=sec, key=key):
@@ -366,7 +367,7 @@ class TestUserConfig(unittest.TestCase):
 
     def test_committed_cluster_files_hold_no_personal_settings(self):
         for path in glob.glob(os.path.join(REPO, "machines", "*.cluster")):
-            cfg = bench.read_ini(path)
+            cfg = glaux.read_ini(path)
             for key in ("account", "mail_user"):
                 with self.subTest(file=os.path.basename(path), key=key):
                     self.assertFalse(cfg.has_option("slurm", key))
@@ -375,20 +376,20 @@ class TestUserConfig(unittest.TestCase):
 class TestNames(unittest.TestCase):
 
     def test_known_clusters_and_machines_skip_templates(self):
-        self.assertNotIn("TEMPLATE", bench.known_clusters())
-        self.assertIn("tiger", bench.known_clusters())
-        self.assertIn("tiger_Intel-OneAPI_IntelMPI", bench.known_machines())
-        self.assertFalse([m for m in bench.known_machines()
+        self.assertNotIn("TEMPLATE", glaux.known_clusters())
+        self.assertIn("tiger", glaux.known_clusters())
+        self.assertIn("tiger_Intel-OneAPI_IntelMPI", glaux.known_machines())
+        self.assertFalse([m for m in glaux.known_machines()
                           if m.startswith("TEMPLATE")])
 
     def test_unknown_machine_lists_the_available_ones(self):
         with self.assertRaises(SystemExit) as e:
-            bench.Machine("nosuch_x")
+            glaux.Machine("nosuch_x")
         self.assertIn("tiger_Intel-OneAPI_IntelMPI", str(e.exception.code))
 
     def test_cluster_names_cannot_contain_underscores(self):
         with self.assertRaises(SystemExit) as e:
-            bench.Cluster("della_gpu")
+            glaux.Cluster("della_gpu")
         self.assertIn("'_'", str(e.exception.code))
 
 
@@ -403,7 +404,7 @@ class TestEnvFile(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(text)
             with mock.patch("sys.stderr", stderr):
-                out = bench.read_env_vars(path, self.NAMES)
+                out = glaux.read_env_vars(path, self.NAMES)
         return out, stderr.getvalue()
 
     def test_reads_variables_with_modules_disabled(self):
@@ -424,7 +425,7 @@ class TestEnvFile(unittest.TestCase):
         self.assertIn("WARNING", err)
 
     def test_committed_env_files_source_cleanly(self):
-        for name in bench.known_machines():
+        for name in glaux.known_machines():
             with self.subTest(machine=name):
                 with open(os.path.join(REPO, "machines", name + ".env")) as f:
                     _, err = self.read(f.read())
@@ -443,7 +444,7 @@ tiger-g002|2:48:2|gpu:4
 class TestProbe(unittest.TestCase):
 
     def test_node_shapes_counts_physical_cores_and_gpus_once_per_node(self):
-        self.assertEqual(bench.node_shapes(SINFO), {(112, 0): 2, (96, 4): 2})
+        self.assertEqual(glaux.node_shapes(SINFO), {(112, 0): 2, (96, 4): 2})
 
 
 class TestArrays(unittest.TestCase):
@@ -453,7 +454,7 @@ class TestArrays(unittest.TestCase):
                            ("36:00:00", 129600), ("1-12", 129600),
                            ("1-12:30", 131400), ("2-00:00:01", 172801)):
             with self.subTest(time=text):
-                self.assertEqual(bench.slurm_seconds(text), secs)
+                self.assertEqual(glaux.slurm_seconds(text), secs)
 
     def test_groups_by_resources_and_time_within_the_stretch(self):
         jobs = [("a", "00:30:00", 1), ("a", "00:45:00", 2),
@@ -461,7 +462,7 @@ class TestArrays(unittest.TestCase):
                 ("a", "00:22:30", 5), ("a", "00:10:00", 6)]
         # a: 45 min takes 30 and 22:30 (exactly half) but not 20, which
         # opens the next array with 10 (half of 20).
-        self.assertEqual(bench.array_groups(jobs), [
+        self.assertEqual(glaux.array_groups(jobs), [
             ("a", "00:45:00", [1, 2, 5]),
             ("b", "00:30:00", [3]),
             ("a", "00:20:00", [4, 6])])
@@ -473,9 +474,9 @@ class TestArrays(unittest.TestCase):
             jobs = []
             for b in benchmarks.define(m.cluster):
                 entries = [(b, s, s["label"]) for s in b["steps"]]
-                key = (b["device"],) + bench.job_shape(m, entries, b["device"])
+                key = (b["device"],) + glaux.job_shape(m, entries, b["device"])
                 jobs.append((key, b["time"], b["name"]))
-            groups = bench.array_groups(jobs)
+            groups = glaux.array_groups(jobs)
             self.assertEqual(sorted(n for _, _, g in groups for n in g),
                              sorted(n for _, _, n in jobs))
             for key, time, names in groups:
@@ -484,10 +485,10 @@ class TestArrays(unittest.TestCase):
                         with self.subTest(cores=shape[0], bench=n):
                             self.assertEqual(k, key)
                             self.assertLessEqual(
-                                bench.slurm_seconds(time),
-                                bench.ARRAY_TIME_STRETCH * bench.slurm_seconds(t))
-                            self.assertGreaterEqual(bench.slurm_seconds(time),
-                                                    bench.slurm_seconds(t))
+                                glaux.slurm_seconds(time),
+                                glaux.ARRAY_TIME_STRETCH * glaux.slurm_seconds(t))
+                            self.assertGreaterEqual(glaux.slurm_seconds(time),
+                                                    glaux.slurm_seconds(t))
 
 
 class TestJobScripts(unittest.TestCase):
@@ -501,21 +502,21 @@ class TestJobScripts(unittest.TestCase):
             f.write("[slurm]\naccount = acct\nmail_user = me@x.edu\n"
                     "[paths]\nrun_root = %s/runs\nbuild_root = %s/builds\n"
                     % (d, d))
-        patch = mock.patch.object(bench, "USER_CONFIGS", (ini,))
+        patch = mock.patch.object(glaux, "USER_CONFIGS", (ini,))
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(self.tmp.cleanup)
-        self.machine = bench.Machine("tiger_Intel-OneAPI_IntelMPI")
+        self.machine = glaux.Machine("tiger_Intel-OneAPI_IntelMPI")
 
     def test_sbatch_header(self):
-        h = bench.sbatch_header(self.machine.cluster, "j", 2, 112, 1,
+        h = glaux.sbatch_header(self.machine.cluster, "j", 2, 112, 1,
                                 "01:00:00", "cpu", "out-%j", exclusive=False)
         self.assertIn("#SBATCH --nodes=2\n", h)
         self.assertIn("#SBATCH --account=acct\n", h)
         self.assertIn("#SBATCH --mail-user=me@x.edu\n", h)
         self.assertNotIn("--exclusive", h)
         self.assertNotIn("--gpus-per-node", h)
-        h = bench.sbatch_header(self.machine.cluster, "j", 1, 4, 16,
+        h = glaux.sbatch_header(self.machine.cluster, "j", 1, 4, 16,
                                 "01:00:00", "gpu", "o", gpus_per_node=4)
         self.assertIn("#SBATCH --gpus-per-node=4\n", h)
         self.assertIn("#SBATCH --exclusive\n", h)
@@ -524,15 +525,15 @@ class TestJobScripts(unittest.TestCase):
         b = [b for b in self.machine.benchmarks()
              if b["name"] == "athena-mhd-node"][0]
         full, one = b["steps"][-1], b["steps"][0]
-        cmd = bench.step_command(self.machine, b, full, "none", "x",
+        cmd = glaux.step_command(self.machine, b, full, "none", "x",
                                  job=(1, 112))
         self.assertEqual(cmd[:3], ["srun", "env", "OMP_NUM_THREADS=1"])
-        cmd = bench.step_command(self.machine, b, one, "none", "x",
+        cmd = glaux.step_command(self.machine, b, one, "none", "x",
                                  job=(1, 112))
         self.assertEqual(cmd[:3], ["srun", "--ntasks=1",
                                    "--ntasks-per-node=1"])
         # Without a job shape (`list -v`) every flag is spelled out.
-        cmd = bench.step_command(self.machine, b, full, "none", "x")
+        cmd = glaux.step_command(self.machine, b, full, "none", "x")
         self.assertIn("--nodes=1", cmd)
         self.assertIn("--ntasks=112", cmd)
 
@@ -544,9 +545,9 @@ class TestJobScripts(unittest.TestCase):
             verify=False)
         out = io.StringIO()
         with mock.patch("sys.stdout", out), \
-                mock.patch.object(bench.subprocess, "call") as call, \
-                mock.patch.object(bench.subprocess, "check_output") as chk:
-            bench.cmd_submit(args)
+                mock.patch.object(glaux.subprocess, "call") as call, \
+                mock.patch.object(glaux.subprocess, "check_output") as chk:
+            glaux.cmd_submit(args)
         call.assert_not_called()
         chk.assert_not_called()
         self.assertIn("[dry-run] sbatch", out.getvalue())
@@ -568,11 +569,11 @@ class TestJobScripts(unittest.TestCase):
             verify=False, keep_going=keep_going)
         code = 0
         with mock.patch("sys.stdout", io.StringIO()), \
-                mock.patch.object(bench, "build_here",
-                                  return_value=bench.BUILD_FAILED) as bh, \
-                mock.patch.object(bench, "sbatch") as sb:
+                mock.patch.object(glaux, "build_here",
+                                  return_value=glaux.BUILD_FAILED) as bh, \
+                mock.patch.object(glaux, "sbatch") as sb:
             try:
-                bench.cmd_submit(args)
+                glaux.cmd_submit(args)
             except SystemExit as e:
                 code = e.code
         return code, sb.call_count, bh.call_count
@@ -596,7 +597,7 @@ class TestJobScripts(unittest.TestCase):
             rebuild=False, no_build=True, verify=True)
         out = io.StringIO()
         with mock.patch("sys.stdout", out):
-            bench.cmd_submit(args)
+            glaux.cmd_submit(args)
         runs = os.path.join(self.tmp.name, "runs", self.machine.name)
         self.assertEqual(
             sorted(os.path.basename(p)
@@ -606,7 +607,7 @@ class TestJobScripts(unittest.TestCase):
         report = glob.glob(os.path.join(runs, "verify-report", "*",
                                         "report.sh"))[0]
         with open(report) as f:
-            self.assertIn("bench.py collect --verify " + self.machine.name,
+            self.assertIn("glaux.py collect --verify " + self.machine.name,
                           f.read())
 
     def test_verify_no_report_queues_only_the_checks(self):
@@ -615,7 +616,7 @@ class TestJobScripts(unittest.TestCase):
             device="cpu", dry_run=True, build_mode=None, time=None,
             rebuild=False, no_build=True, verify=True, no_report=True)
         with mock.patch("sys.stdout", io.StringIO()):
-            bench.cmd_submit(args)
+            glaux.cmd_submit(args)
         runs = os.path.join(self.tmp.name, "runs", self.machine.name)
         self.assertEqual(
             [os.path.basename(p) for p in glob.glob(os.path.join(runs, "*"))],
@@ -623,7 +624,7 @@ class TestJobScripts(unittest.TestCase):
 
 
 def row(machine, run, step, zcps):
-    r = dict.fromkeys(bench.FIELDS, "")
+    r = dict.fromkeys(glaux.FIELDS, "")
     r.update(cluster="c", machine=machine, bench="b", run=run, step=step,
              zcps=zcps)
     return r
@@ -639,10 +640,10 @@ class TestWriteCsv(unittest.TestCase):
     def test_merge_keeps_other_rows_and_replaces_matching_ones(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "c.csv")
-            bench.write_csv(path, [row("intel", "r1", "n001", "1"),
+            glaux.write_csv(path, [row("intel", "r1", "n001", "1"),
                                    row("intel", "r1", "n002", "2"),
                                    row("gcc", "r1", "n001", "3")])
-            kept = bench.write_csv(path, [row("intel", "r1", "n002", "20"),
+            kept = glaux.write_csv(path, [row("intel", "r1", "n002", "20"),
                                           row("intel", "r2", "n001", "4")],
                                    merge=True)
             self.assertEqual(kept, 2)
@@ -655,9 +656,33 @@ class TestWriteCsv(unittest.TestCase):
     def test_without_merge_the_file_is_replaced(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "c.csv")
-            bench.write_csv(path, [row("gcc", "r1", "n001", "3")])
-            bench.write_csv(path, [row("intel", "r1", "n001", "1")])
+            glaux.write_csv(path, [row("gcc", "r1", "n001", "3")])
+            glaux.write_csv(path, [row("intel", "r1", "n001", "1")])
             self.assertEqual(self.read(path), [("intel", "r1", "n001", "1")])
+
+
+class TestDeprecatedStub(unittest.TestCase):
+    """bench.py, the old name, warns and then runs glaux.py."""
+
+    def run_stub(self, *args):
+        return subprocess.run(
+            [sys.executable, os.path.join(REPO, "bench.py")] + list(args),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            universal_newlines=True, cwd=tempfile.gettempdir(),
+            env=dict(os.environ, GLAUX_PLAIN="1"))
+
+    def test_warns_and_runs_glaux(self):
+        r = self.run_stub("--help")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("deprecated", r.stderr)
+        self.assertIn("glaux.py", r.stderr)
+        self.assertIn("usage: glaux.py", r.stdout)
+        self.assertNotIn("deprecated", r.stdout)
+
+    def test_passes_the_exit_status_on(self):
+        r = self.run_stub("no-such-command")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("deprecated", r.stderr)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# Cluster description for bench.py (INI format, read by Python).
+# Cluster description for glaux.py (INI format, read by Python).
 # One file per cluster: machines/<cluster>.cluster
 # Every machines/<cluster>_*.env file shares these settings.
 #
@@ -21,7 +21,7 @@ srun_gpu_flags = --gpus-per-task=1
 # CPU binding for CPU jobs, exported as SLURM_CPU_BIND (srun's --cpu-bind).
 cpu_bind = ldoms
 # Where to compile:
-#   login -- in the shell running bench.py (default; e.g. Princeton RC
+#   login -- in the shell running glaux.py (default; e.g. Princeton RC
 #            clusters, whose compute nodes have no compilers)
 #   job   -- as Slurm jobs on compute nodes (runs depend on them)
 # Override per invocation with --build-mode.  With "login", -xHost and
@@ -39,7 +39,7 @@ verify_step_time = 00:03:00
 verify_extra  =
 
 # Full-node steps use every core and GPU listed here; check the numbers
-# with `./bench.py probe <cluster>` on the cluster.
+# with `./glaux.py probe <cluster>` on the cluster.
 [cpu]
 cores_per_node = 64        # physical cores per node
 max_nodes      = 4         # largest multi-node CPU run to submit
