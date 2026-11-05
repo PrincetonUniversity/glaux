@@ -4,7 +4,7 @@
 # works without them on the standard library (Python 3.6+).
 #
 #   ./bench.py ...                              no extras needed
-#   uv run --extra pretty ./bench.py setup      colours, tables, arrow keys
+#   uv run --extra pretty ./bench.py setup      colors, tables, arrow keys
 #
 # environment.yml (conda) is generated from this file:
 #   python3 scripts/make_environment.py

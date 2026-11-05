@@ -246,7 +246,7 @@ class TestNoColor(unittest.TestCase):
             self.assertFalse(ui.plain())
 
     @unittest.skipIf(ui._rich is None, "rich is not installed")
-    def test_rich_drops_colour_itself(self):
+    def test_rich_drops_color_itself(self):
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
             console = ui._console()
             self.assertTrue(console.no_color)
@@ -344,7 +344,7 @@ class TestMode(unittest.TestCase):
                 bench.main()
 
     @unittest.skipIf(ui._rich is None, "rich is not installed")
-    def test_pretty_colours_a_pipe(self):
+    def test_pretty_colors_a_pipe(self):
         ui.set_mode("pretty")
         self.assertTrue(ui._console().is_terminal)
         ui.set_mode(None)

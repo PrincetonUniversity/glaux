@@ -17,7 +17,7 @@ Athena's codes perform.
 ### Tooling
 
 `bench.py` needs only Python 3.6+ and its standard library, so the login
-node's `python3` is enough. For colours, tables and arrow-key menus, install
+node's `python3` is enough. For colors, tables and arrow-key menus, install
 [rich](https://github.com/Textualize/rich) and
 [questionary](https://github.com/tmbo/questionary) (Python 3.8+) with
 [uv](https://docs.astral.sh/uv/), conda or pip. Output and results are the
@@ -158,7 +158,7 @@ must exist for every env file.
 login node's system `python3` runs it as it is. With
 [rich](https://github.com/Textualize/rich) and
 [questionary](https://github.com/tmbo/questionary) installed (Python 3.8+),
-output gets colours, rules and tables, and `setup`'s menus take arrow
+output gets colors, rules and tables, and `setup`'s menus take arrow
 keys. Either way gives the same results:
 
 ```bash
@@ -178,7 +178,7 @@ Plain or pretty is decided by the first rule that applies:
 
 Pretty output needs the packages: `--pretty` without them says what is
 missing and stays plain. Arrow-key menus also need a real terminal.
-`NO_COLOR` only removes colour; tables and menus stay. uv keeps its
+`NO_COLOR` only removes color; tables and menus stay. uv keeps its
 environment in `.venv/`, which is git-ignored. If the repo is in a synced folder (e.g. Dropbox), point
 `UV_PROJECT_ENVIRONMENT` somewhere else.
 `environment.yml` is generated from `pyproject.toml` by

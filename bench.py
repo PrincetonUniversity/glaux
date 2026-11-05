@@ -1236,7 +1236,7 @@ def main():
     look = p.add_mutually_exclusive_group()
     look.add_argument("--pretty", dest="ui_mode", action="store_const",
                       const="pretty",
-                      help="colours, tables and arrow-key menus even into a "
+                      help="colors, tables and arrow-key menus even into a "
                            "pipe (needs rich and questionary)")
     look.add_argument("--plain", dest="ui_mode", action="store_const",
                       const="plain", help="plain text only")

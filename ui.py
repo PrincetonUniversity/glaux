@@ -4,7 +4,7 @@ Every message, table, question and menu goes through here, so the plain
 standard-library versions below are complete on their own (Python 3.6+,
 e.g. a login node's system python3).  If the optional packages are
 installed (`uv run --extra pretty`, or environment.yml), rich draws
-colours, rules and tables, and questionary gives arrow-key menus.  Only
+colors, rules and tables, and questionary gives arrow-key menus.  Only
 this module may import them.
 
 Plain or pretty, first rule that applies:
@@ -16,7 +16,7 @@ Plain or pretty, first rule that applies:
 
 Pretty needs the packages: without rich, output stays plain (and --pretty
 says so); arrow-key menus also need stdin and stdout to be terminals.
-NO_COLOR only removes colour (rich honours it); tables and menus stay.
+NO_COLOR only removes color (rich honors it); tables and menus stay.
 """
 
 import os
@@ -82,7 +82,7 @@ def fancy():
 
 
 def _console(stderr=False):
-    # --pretty means colour even into a pipe; FORCE_COLOR rich reads itself.
+    # --pretty means color even into a pipe; FORCE_COLOR rich reads itself.
     return _rich.console.Console(
         stderr=stderr, highlight=False, soft_wrap=True,
         force_terminal=True if _mode == "pretty" else None)
