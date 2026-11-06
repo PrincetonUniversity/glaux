@@ -48,7 +48,8 @@ max_nodes      = 4         # largest multi-node CPU run to submit
 [gpu]
 # Set gpus_per_node = 0 for a cluster without GPUs.
 gpus_per_node  = 2
-cores_per_node = 128       # cores on a GPU node
+# This is based on the number of cores Slurm will let you have
+cores_per_node = 64       # cores on a GPU node
 max_nodes      = 2         # largest multi-node GPU run to submit
 
 [paths]
