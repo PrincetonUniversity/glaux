@@ -14,7 +14,7 @@
 cpu_partition =
 gpu_partition =
 # Extra #SBATCH lines, separated by ';' (e.g. --constraint=intel;--exclusive)
-cpu_extra     = --exclusive
+cpu_extra     = --exclusive;--constraint=cascade
 gpu_extra     = --exclusive
 # Extra srun flags for every run step.
 srun_cpu_flags =
