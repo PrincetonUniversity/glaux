@@ -240,7 +240,8 @@ def selected_machines(args):
 # Slurm helpers
 # --------------------------------------------------------------------------
 def sbatch_header(cluster, job_name, nodes, ntasks_per_node, cpus_per_task,
-                  time, device, output, gpus_per_node=0, exclusive=True):
+                  time, device, output, gpus_per_node=0, exclusive=True,
+                  mail_type="FAIL"):
     part = cluster.get("%s_partition" % device)
     lines = ["#!/usr/bin/env bash",
              "#SBATCH --job-name=%s" % job_name,
@@ -258,7 +259,7 @@ def sbatch_header(cluster, job_name, nodes, ntasks_per_node, cpus_per_task,
         lines.append("#SBATCH --partition=%s" % part)
     if cluster.get("mail_user"):
         lines.append("#SBATCH --mail-user=%s" % cluster.get("mail_user"))
-        lines.append("#SBATCH --mail-type=FAIL")
+        lines.append("#SBATCH --mail-type=%s" % mail_type)
     for extra in cluster.get("%s_extra" % device).split(";"):
         if extra.strip() == "--exclusive" and not exclusive:
             continue
@@ -1155,7 +1156,8 @@ def submit_verify(machine, ready, args, stamp):
 def submit_verify_report(machine, jobids, args, stamp):
     """A tiny job that runs `collect --verify` once every verify job has
     ended (however it ended), so the PASS/FAIL table is waiting in its
-    output file.  It exits 1 if any step failed, which Slurm mails."""
+    output file.  Slurm mails when it ends, pass or fail; it exits 1 if any
+    step failed, so the mail's subject says FAILED."""
     if not jobids or getattr(args, "no_report", False):
         return
     cl = machine.cluster
@@ -1165,7 +1167,7 @@ def submit_verify_report(machine, jobids, args, stamp):
     with open(script, "w") as f:
         f.write(sbatch_header(cl, "verify-report", 1, 1, 1, "00:05:00", "cpu",
                               os.path.join(run_dir, "report.out"),
-                              exclusive=False))
+                              exclusive=False, mail_type="END"))
         f.write("\ncd %s\n%s glaux.py collect --verify %s\n" % (
             shlex.quote(REPO), shlex.quote(sys.executable),
             shlex.quote(machine.name)))
