@@ -3,6 +3,7 @@
     python3 -m unittest discover tests
 """
 
+import glob
 import io
 import os
 import shutil
@@ -198,9 +199,9 @@ class TestClusterFile(unittest.TestCase):
         values = sw.cluster_values(glaux.sinfo_nodes(SINFO))
         values.pop(("gpu", "type"))
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "della.cluster")
+            path = os.path.join(d, "testcluster.cluster")
             with open(path, "w") as f:
-                f.write(sw.cluster_file_text(template, "della", values))
+                f.write(sw.cluster_file_text(template, "testcluster", values))
             cfg = glaux.read_ini(path)
             self.assertEqual(cfg.getint("cpu", "cores_per_node"), 112)
             self.assertEqual(cfg.getint("gpu", "cores_per_node"), 96)
@@ -599,9 +600,17 @@ class TestModuleShow(unittest.TestCase):
                       "show reported an error)\n", text)
 
 
+# The cluster the setup tests set up, in a scratch copy of machines/.  It is
+# made up and will never exist, so the committed machines/ files of real
+# clusters (della, tiger, ...) can't change what the tests see.  Its module
+# and sinfo data are real della output (tests/fixtures/della).
+FAKE_CLUSTER = "testcluster"
+
+
 class SetupCase(unittest.TestCase):
     """A scratch copy of machines/ and user.ini paths in a tempdir, with
-    glaux patched to use them."""
+    glaux patched to use them, and FAKE_CLUSTER known to the hostname
+    inference (a hostname like testcluster-gpu1 points to it)."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -616,6 +625,11 @@ class SetupCase(unittest.TestCase):
             p = mock.patch.multiple(target, **value)
             p.start()
             self.addCleanup(p.stop)
+        p = mock.patch.object(
+            sw, "CLUSTER_PATTERNS",
+            [(FAKE_CLUSTER, r"^" + FAKE_CLUSTER)] + sw.CLUSTER_PATTERNS)
+        p.start()
+        self.addCleanup(p.stop)
 
     def context(self, answers, dry_run=False, cluster="tiger", env=None,
                 which=None, run=None, hostname="tiger3", module_avail=None):
@@ -698,6 +712,13 @@ def fake_run(outputs):
 
 class TestClusterSteps(SetupCase):
 
+    def test_the_fake_cluster_is_not_a_real_one(self):
+        # The setup tests write FAKE_CLUSTER's files into a scratch copy of
+        # machines/; a committed one would be read instead of written.
+        real = glob.glob(os.path.join(REPO, "machines", FAKE_CLUSTER + "*"))
+        self.assertEqual(real, [])
+        self.assertNotIn(FAKE_CLUSTER, sw.PRC_CLUSTERS)
+
     def test_choose_cluster_from_slurm_conf(self):
         ctx = self.context([""], cluster=None, hostname="x")
         conf = os.path.join(self.dir, "slurm.conf")
@@ -733,9 +754,9 @@ class TestClusterSteps(SetupCase):
         run = fake_run({"sinfo": (0, SINFO)})
         ctx = self.context(["n"], which=fake_which("sinfo"), run=run)
         with quiet():
-            gpu = sw.step_cluster_file(ctx, "della")
+            gpu = sw.step_cluster_file(ctx, "testcluster")
         self.assertEqual(gpu, {"gpus": 4, "type": "h100"})
-        cl = glaux.Cluster("della")
+        cl = glaux.Cluster("testcluster")
         self.assertEqual((cl.cores_per_node, cl.gpus_per_node,
                           cl.gpu_cores_per_node, cl.get("gpu_partition")),
                          (112, 4, 96, "gpu"))
@@ -776,10 +797,10 @@ class TestToolchainStep(SetupCase):
         ctx = self.context(["5", "", "n", ""], module_avail=DELLA_TERSE,
                            which=fake_which("vim", "g++"))
         with quiet():
-            sw.step_toolchains(ctx, "della", {"gpus": 0, "type": ""})
-        name = "della_Intel-OneAPI_IntelMPI-2021.13"
+            sw.step_toolchains(ctx, "testcluster", {"gpus": 0, "type": ""})
+        name = "testcluster_Intel-OneAPI_IntelMPI-2021.13"
         self.assertEqual(ctx.machines, [name])
-        self.write_cluster("della", "[cpu]\ncores_per_node = 112\n")
+        self.write_cluster("testcluster", "[cpu]\ncores_per_node = 112\n")
         with quiet():
             self.assertEqual(sw.env_problems(
                 os.path.join(self.machines, name + ".env")), [])
@@ -801,9 +822,9 @@ class TestToolchainStep(SetupCase):
         ctx = self.context([str(i + 1), "", "n", ""],
                            module_avail=DELLA_TERSE)
         with quiet():
-            sw.step_toolchains(ctx, "della", {"gpus": 0, "type": ""})
-        self.write_cluster("della", "[cpu]\ncores_per_node = 112\n")
-        _, flags = self.env_flags("della_Intel-Classic_IntelMPI-2021.13")
+            sw.step_toolchains(ctx, "testcluster", {"gpus": 0, "type": ""})
+        self.write_cluster("testcluster", "[cpu]\ncores_per_node = 112\n")
+        _, flags = self.env_flags("testcluster_Intel-Classic_IntelMPI-2021.13")
         self.assertEqual(flags["ATHENA_CONFIGURE_FLAGS"],
                          "--cxx=icpc --mpiccmd=mpiicpc")
         self.assertIn("-DCMAKE_CXX_COMPILER=mpiicpc ",
@@ -814,10 +835,10 @@ class TestToolchainStep(SetupCase):
         ctx = self.context(["1", "", "n", ""], module_avail=DELLA_TERSE,
                            which=fake_which("vim", "g++"))
         with quiet():
-            sw.step_toolchains(ctx, "della", {"gpus": 4, "type": "h100"})
-        name = "della_NVHPC-CUDA_OpenMPI-4.1.8"
+            sw.step_toolchains(ctx, "testcluster", {"gpus": 4, "type": "h100"})
+        name = "testcluster_NVHPC-CUDA_OpenMPI-4.1.8"
         self.assertEqual(ctx.machines, [name])
-        self.write_cluster("della", "[cpu]\ncores_per_node = 64\n"
+        self.write_cluster("testcluster", "[cpu]\ncores_per_node = 64\n"
                                     "[gpu]\ngpus_per_node = 4\n")
         m, flags = self.env_flags(name)
         self.assertTrue(m.can_build("athenak", "gpu"))
@@ -839,8 +860,8 @@ class TestToolchainStep(SetupCase):
         ctx = self.context(["3", "", "n", ""], module_avail=DELLA_TERSE,
                            which=fake_which("vim", "g++"))
         with quiet():
-            sw.step_toolchains(ctx, "della", {"gpus": 4, "type": "h100"})
-        name = "della_GCC-CUDA_OpenMPI-4.1.8"
+            sw.step_toolchains(ctx, "testcluster", {"gpus": 4, "type": "h100"})
+        name = "testcluster_GCC-CUDA_OpenMPI-4.1.8"
         self.assertEqual(ctx.machines, [name])
         with open(os.path.join(self.machines, name + ".env")) as f:
             text = f.read()
@@ -857,9 +878,9 @@ class TestToolchainStep(SetupCase):
         ctx = self.context(["1", "", "1", "", "n", ""], module_avail=avail,
                            which=fake_which("vim", "g++"))
         with quiet():
-            sw.step_toolchains(ctx, "della", {"gpus": 4, "type": "zz9"})
+            sw.step_toolchains(ctx, "testcluster", {"gpus": 4, "type": "zz9"})
         with open(os.path.join(self.machines,
-                               "della_GCC-CUDA_OpenMPI-4.1.6.env")) as f:
+                               "testcluster_GCC-CUDA_OpenMPI-4.1.6.env")) as f:
             text = f.read()
         self.assertIn("module load cudatoolkit/12.6\n", text)
         self.assertIn("-DKokkos_ARCH_ADA89=ON", text)
@@ -961,19 +982,19 @@ class TestWholeSetup(SetupCase):
                         "sacctmgr": (0, "astro|\n")})
         which = fake_which("vim", "g++", "sinfo", "sacctmgr", "sbatch")
         answers = [
-            "",         # cluster: della, from the hostname
+            "",         # cluster: testcluster, from the hostname
             "",         # user.ini in ~/.config/glaux (here: home/)
             "",         # account: astro
             "",         # mail: me@princeton.edu
             "n",        # don't edit user.ini
-            "n",        # don't edit della.cluster
+            "n",        # don't edit testcluster.cluster
             "1",        # openmpi/cuda-12.9/nvhpc-25.5/4.1.8 (GPUs in sinfo)
             "",         # machine name
             "n",        # don't edit the env file
             "",         # no more toolchains
             "y",        # run --verify
         ]
-        ctx = self.context(answers, cluster=None, hostname="della-gpu",
+        ctx = self.context(answers, cluster=None, hostname="testcluster-gpu",
                            which=which, run=run, module_avail=DELLA_TERSE)
         ctx.slurm_confs = []
         out = io.StringIO()
@@ -984,19 +1005,19 @@ class TestWholeSetup(SetupCase):
             sw.main(types.SimpleNamespace(), ctx)
         args = submit.call_args[0][0]
         self.assertEqual((args.machine, args.verify, args.dry_run),
-                         (["della_NVHPC-CUDA_OpenMPI-4.1.8"], True, False))
+                         (["testcluster_NVHPC-CUDA_OpenMPI-4.1.8"], True, False))
         probe.assert_called_once()
         cfg = glaux.read_ini(self.configs[1])
-        self.assertEqual(cfg["della slurm"]["account"], "astro")
-        cl = glaux.Cluster("della")
+        self.assertEqual(cfg["testcluster slurm"]["account"], "astro")
+        cl = glaux.Cluster("testcluster")
         self.assertEqual((cl.get("account"), cl.cores_per_node,
                           cl.gpus_per_node), ("astro", 112, 4))
-        self.assertIn("della_NVHPC-CUDA_OpenMPI-4.1.8", out.getvalue())
+        self.assertIn("testcluster_NVHPC-CUDA_OpenMPI-4.1.8", out.getvalue())
         self.assertIn("collect --verify", out.getvalue())
 
     def test_dry_run_without_a_terminal_writes_nothing(self):
         before = sorted(os.listdir(self.machines))
-        ctx = self.context([], dry_run=True, cluster="della")
+        ctx = self.context([], dry_run=True, cluster="testcluster")
         ctx.interactive = False
         out = io.StringIO()
         with mock.patch("sys.stdout", out), \
@@ -1004,7 +1025,7 @@ class TestWholeSetup(SetupCase):
             sw.main(types.SimpleNamespace(), ctx)
         self.assertEqual(sorted(os.listdir(self.machines)), before)
         self.assertFalse(any(os.path.exists(p) for p in self.configs))
-        self.assertIn("submit della_GCC_OpenMPI --verify", out.getvalue())
+        self.assertIn("submit testcluster_GCC_OpenMPI --verify", out.getvalue())
 
     def test_needs_a_terminal_unless_dry_run(self):
         ctx = self.context([])
@@ -1020,9 +1041,9 @@ class TestModuleShowStep(SetupCase):
         ctx = self.context(["3", "", "n", ""], module_avail=DELLA_TERSE)
         ctx.module_show = DELLA_SHOW
         with quiet():
-            sw.step_toolchains(ctx, "della", {"gpus": 0, "type": ""})
+            sw.step_toolchains(ctx, "testcluster", {"gpus": 0, "type": ""})
         with open(os.path.join(self.machines,
-                               "della_AOCC_OpenMPI-4.1.6.env")) as f:
+                               "testcluster_AOCC_OpenMPI-4.1.6.env")) as f:
             text = f.read()
         self.assertIn("module load gcc-toolset/14\nmodule load aocc/5.0.0\n"
                       "module load openmpi/aocc-5.0.0/4.1.6\n", text)
@@ -1050,10 +1071,10 @@ class TestModuleShowStep(SetupCase):
         # MPI 5 (intel-mpi/oneapi); name; no editor; no more
         ctx = self.context(["5", "", "n", ""], run=run)
         with quiet():
-            sw.step_toolchains(ctx, "della", {"gpus": 0, "type": ""})
+            sw.step_toolchains(ctx, "testcluster", {"gpus": 0, "type": ""})
         self.assertIn("module show intel-mpi/oneapi/2021.13 2>&1", calls)
         with open(os.path.join(self.machines,
-                               "della_Intel-OneAPI_IntelMPI-2021.13.env")) as f:
+                               "testcluster_Intel-OneAPI_IntelMPI-2021.13.env")) as f:
             text = f.read()
         self.assertIn("module load intel-tbb/2021.13\nmodule load "
                       "intel-rt/2024.2\nmodule load intel-oneapi/2024.2\n"
