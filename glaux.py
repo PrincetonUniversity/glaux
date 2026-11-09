@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -165,9 +166,16 @@ class Machine:
         if "_" not in self.name:
             sys.exit("Machine file must be named <cluster>_<toolchain>.env")
         self.cluster = Cluster(self.name.split("_", 1)[0])
-        self.vars = read_env_vars(self.env_file, (
-            "ATHENA_CONFIGURE_FLAGS", "ATHENA_HDF5_FLAGS",
-            "ATHENAK_CPU_CMAKE_FLAGS", "ATHENAK_GPU_CMAKE_FLAGS"))
+        # The env file may branch on GLAUX_GPU_ENABLED (modules that exist
+        # only on GPU nodes), so read it once per device.  Athena++ and the
+        # AthenaK CPU flags come from the CPU reading, the AthenaK GPU flags
+        # from the GPU one.
+        names = ("ATHENA_CONFIGURE_FLAGS", "ATHENA_HDF5_FLAGS",
+                 "ATHENAK_CPU_CMAKE_FLAGS", "ATHENAK_GPU_CMAKE_FLAGS")
+        self.vars = read_env_vars(self.env_file, names)
+        self.gpu_vars = (read_env_vars(self.env_file, names, gpu=True)
+                         if self.cluster.gpus_per_node else dict.fromkeys(
+                             names, ""))
 
     def build_dir(self, code, build):
         return os.path.join(self.cluster.build_root, self.name,
@@ -184,7 +192,8 @@ class Machine:
         device = benchmarks.ATHENAK_BUILDS[build][0]
         if device == "gpu" and self.cluster.gpus_per_node == 0:
             return False
-        return bool(self.vars["ATHENAK_%s_CMAKE_FLAGS" % device.upper()])
+        flags = self.gpu_vars if device == "gpu" else self.vars
+        return bool(flags["ATHENAK_%s_CMAKE_FLAGS" % device.upper()])
 
     def benchmarks(self):
         return benchmarks.define(self.cluster)
@@ -197,26 +206,41 @@ def expand(path):
     return os.path.abspath(os.path.expanduser(os.path.expandvars(path)))
 
 
-def read_env_vars(env_file, names):
+GPU_TOGGLE = "GLAUX_GPU_ENABLED"
+
+
+def gpu_toggle(device):
+    """The value glaux gives GLAUX_GPU_ENABLED for a build or job on
+    `device`: "1" on GPUs, "0" otherwise.  Always set explicitly, never
+    inherited from the caller's shell, so builds and runs agree."""
+    return "1" if device == "gpu" else "0"
+
+
+def read_env_vars(env_file, names, gpu=False):
     """Source the env file with a no-op `module` and read some variables.
 
     Only used to decide what can be built, so module loads are skipped.
-    Anything the file prints to stderr, or a failed `source`, is reported:
-    a broken env file would otherwise just leave every flag empty.
+    GLAUX_GPU_ENABLED is 1 with `gpu`, else 0, as in the real builds and
+    jobs.  Anything the file prints to stderr, or a failed `source`, is
+    reported (once): a broken env file would otherwise just leave every flag
+    empty.
     """
     script = 'module() { :; }; ml() { :; }; source "$1" >/dev/null; rc=$?; '
     script += "".join('printf "%%s\\0" "${%s:-}"; ' % n for n in names)
     script += "exit $rc"
+    env = dict(os.environ, **{GPU_TOGGLE: gpu_toggle("gpu" if gpu else "cpu")})
     p = subprocess.Popen(["bash", "-c", script, "_", env_file],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         universal_newlines=True)
+                         universal_newlines=True, env=env)
     out, err = p.communicate()
     if p.returncode or err.strip():
-        print("WARNING: sourcing %s (with `module` disabled) %s:\n%s" % (
+        msg = "WARNING: sourcing %s (with `module` disabled) %s:\n%s" % (
             env_file, "failed (rc=%d)" % p.returncode if p.returncode
             else "printed errors",
-            "".join("  " + line for line in err.strip().splitlines(True))),
-            file=sys.stderr)
+            "".join("  " + line for line in err.strip().splitlines(True)))
+        if (env_file, msg) not in _warned:
+            _warned.add((env_file, msg))
+            print(msg, file=sys.stderr)
     return dict(zip(names, out.split("\0")))
 
 
@@ -252,6 +276,8 @@ def sbatch_header(cluster, job_name, nodes, ntasks_per_node, cpus_per_task,
              "#SBATCH --output=%s" % output,
              "#SBATCH --export=ALL"]
     if gpus_per_node:
+        # Both spellings: sites differ in which one they honour.
+        lines.append("#SBATCH --gres=gpu:%d" % gpus_per_node)
         lines.append("#SBATCH --gpus-per-node=%d" % gpus_per_node)
     if cluster.get("account"):
         lines.append("#SBATCH --account=%s" % cluster.get("account"))
@@ -416,8 +442,13 @@ def build_device(code, build):
 BUILD_FAILED = "FAILED"
 
 
-def build_mode(machine, args):
-    mode = args.build_mode or machine.cluster.get("build_mode", "login")
+def build_mode(machine, args, device=None):
+    """Where to build: --build-mode, else the cluster's build_mode_<device>,
+    else its build_mode, else login."""
+    cl = machine.cluster
+    mode = (args.build_mode
+            or (device and cl.get("build_mode_%s" % device))
+            or cl.get("build_mode", "login"))
     if mode not in ("login", "job"):
         sys.exit("build_mode must be 'login' or 'job', not %r" % mode)
     return mode
@@ -450,7 +481,8 @@ def ensure_build(machine, code, build, args, submitted):
     os.makedirs(dest, exist_ok=True)
     cl = machine.cluster
     ncpu = int(cl.get("build_cpus", "8"))
-    if build_mode(machine, args) == "login":
+    device = build_device(code, build)
+    if build_mode(machine, args, device) == "login":
         submitted[key] = build_here(code, build, cmd, dest, ncpu, args.dry_run)
         if (submitted[key] == BUILD_FAILED
                 and not getattr(args, "keep_going", False)):
@@ -459,7 +491,6 @@ def ensure_build(machine, code, build, args, submitted):
                                                           machine.name))
         return submitted[key]
 
-    device = build_device(code, build)
     script = os.path.join(dest, "build.sh")
     with open(script, "w") as f:
         f.write(sbatch_header(cl, "build-%s-%s" % (code, build), 1, 1, ncpu,
@@ -612,6 +643,9 @@ def write_job(machine, entries, run_dir, job_name, device, time, desc,
              "cd %s" % shlex.quote(run_dir),
              "# Source before set -u: modulefiles (e.g. anaconda3) may read",
              "# unset variables such as PS1 in a batch shell.",
+             "# The env file branches on this (modules that exist only on GPU",
+             "# nodes); set it here so it matches how the code was built.",
+             "export %s=%s" % (GPU_TOGGLE, gpu_toggle(device)),
              "source %s" % shlex.quote(machine.env_file),
              "set -u"]
     if not gpu and cl.get("cpu_bind"):
@@ -1059,6 +1093,123 @@ def cmd_build(args):
         sys.exit(1)
 
 
+def dir_size(path):
+    """Bytes under `path` (files only; symlinks are not followed)."""
+    total = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def human_size(n):
+    for unit in ("B", "kB", "MB", "GB"):
+        if n < 1000 or unit == "GB":
+            return "%.0f %s" % (n, unit) if unit == "B" else "%.1f %s" % (n, unit)
+        n /= 1000.0
+
+
+def clean_targets(machine, args):
+    """The build directories of `machine` that `clean` would remove, as
+    (path, reason-to-skip or None).  With --bench, only the builds those
+    benchmarks need; otherwise every build directory the machine has,
+    including variants the suite no longer defines.  --device keeps the
+    builds for that device (variants the suite doesn't know are kept then)."""
+    root = os.path.join(machine.cluster.build_root, machine.name)
+    if args.bench:
+        names = {"%s-%s" % (b["code"], b["build"]) for b in select(machine, args)}
+    elif os.path.isdir(root):
+        names = set(os.listdir(root))
+    else:
+        names = set()
+    out = []
+    for name in sorted(names):
+        path = os.path.join(root, name)
+        if not os.path.isdir(path):
+            continue
+        code, _, build = name.partition("-")
+        known = (benchmarks.ATHENA_BUILDS if code == "athena"
+                 else benchmarks.ATHENAK_BUILDS if code == "athenak" else {})
+        if args.device and (build not in known
+                            or build_device(code, build) != args.device):
+            continue
+        skip = None
+        jobid_file = os.path.join(path, "build_jobid")
+        if os.path.exists(jobid_file):
+            with open(jobid_file) as f:
+                jobid = f.read().strip()
+            if jobid and job_active(jobid):
+                skip = "build job %s is still active" % jobid
+        out.append((path, skip))
+    return out
+
+
+def orphan_targets(machines):
+    """Build directories under the machines' clusters' build roots that
+    belong to no machines/*.env file any more (e.g. after a rename).  Only
+    directories named <cluster>_... or <cluster>-..._... are considered."""
+    known = set(known_machines())
+    out, seen = [], set()
+    for m in machines:
+        root = m.cluster.build_root
+        if root in seen or not os.path.isdir(root):
+            continue
+        seen.add(root)
+        for name in sorted(os.listdir(root)):
+            if (name not in known and "_" in name
+                    and name.startswith((m.cluster.name + "_",
+                                         m.cluster.name + "-"))
+                    and os.path.isdir(os.path.join(root, name))):
+                out.append((os.path.join(root, name), None))
+    return out
+
+
+def cmd_clean(args):
+    """Remove build directories (never run directories or results)."""
+    machines = selected_machines(args)
+    targets = []
+    for m in machines:
+        targets += clean_targets(m, args)
+    if args.orphans:
+        if args.bench or args.device:
+            sys.exit("--orphans removes whole machines' builds: it cannot be "
+                     "combined with --bench or --device.")
+        targets += orphan_targets(machines)
+    if not targets:
+        ui.info("No builds to remove.")
+        return
+    total = 0
+    for path, skip in targets:
+        size = dir_size(path)
+        if not skip:
+            total += size
+        ui.info("  %-9s %s%s" % (human_size(size), os.path.relpath(path)
+                                 if path.startswith(REPO + os.sep) else path,
+                                 "   (skipped: %s)" % skip if skip else ""))
+    doomed = [p for p, skip in targets if not skip]
+    ui.info("%d build director%s, %s" % (len(doomed),
+                                          "y" if len(doomed) == 1 else "ies",
+                                          human_size(total)))
+    if args.dry_run or not doomed:
+        if args.dry_run:
+            ui.info("[dry-run] nothing removed")
+        return
+    if not args.yes:
+        if not sys.stdin.isatty():
+            sys.exit("Not removing anything: no terminal to ask on.  Pass "
+                     "--yes to remove without asking, or --dry-run to list.")
+        if not ui.confirm("Remove them?", False):
+            ui.info("Nothing removed.")
+            return
+    for path in doomed:
+        shutil.rmtree(path)
+    ui.info("Removed %d director%s.  `submit` rebuilds what it needs."
+            % (len(doomed), "y" if len(doomed) == 1 else "ies"))
+
+
 def cmd_submit(args):
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     failed = False
@@ -1273,6 +1424,9 @@ def main():
     sp.add_argument("--dry-run", action="store_true",
                     help="show what would be written and run, and change "
                          "nothing")
+    sp.add_argument("--rebuild", action="store_true",
+                    help="have the final `submit --verify` rebuild every "
+                         "executable even if a build exists")
     sp.set_defaults(func=cmd_setup)
 
     sp = sub.add_parser("list", help="show machines and benchmarks")
@@ -1304,6 +1458,20 @@ def main():
     sp.add_argument("--rebuild", action="store_true",
                     help="rebuild even if a build exists")
     sp.set_defaults(func=cmd_build)
+
+    sp = sub.add_parser("clean", help="remove build directories (not runs "
+                                      "or results)")
+    add_selection(sp)
+    for action in sp._actions:
+        if action.dest == "dry_run":
+            action.help = "list what would be removed; remove nothing"
+    sp.add_argument("--orphans", action="store_true",
+                    help="also remove build directories of machines that no "
+                         "longer have a machines/*.env file (e.g. renamed "
+                         "toolchains)")
+    sp.add_argument("-y", "--yes", action="store_true",
+                    help="remove without asking")
+    sp.set_defaults(func=cmd_clean)
 
     sp = sub.add_parser("submit", help="submit benchmark jobs (building missing "
                                        "executables first)")

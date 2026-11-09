@@ -58,7 +58,9 @@ steps 1–3 below and asks before each change:
   `submit --verify`.
 
 It never overwrites a file, and running it again shows what is already
-set up. `--dry-run` prints what it would write. Off the cluster, use it
+set up. `--dry-run` prints what it would write. `--rebuild` makes the final
+`submit --verify` recompile every executable even if a build exists (e.g.
+after you edit a toolchain's `.env`). Off the cluster, use it
 with `--cluster` and `--module-avail FILE`, where FILE is saved output of
 `module -t avail 2>&1`; add `--module-show DIR` with saved
 `module show <compiler> 2>&1` output as `DIR/show-<module with / as ->.txt`.
@@ -114,13 +116,14 @@ Useful options:
 | `--build-mode login\|job` | Override the cluster's `build_mode` (see below) |
 | `build` | Only build, e.g. to check a new toolchain compiles |
 | `--rebuild` | Rebuild even if `BUILD_OK` exists (e.g. after `git submodule update --remote`) |
+| `clean` | Remove build directories (see [Cleaning up builds](#cleaning-up-builds)) |
 | `-k`, `--keep-going` | After a failed build, carry on with the other builds and benchmarks instead of stopping (still exits 1) |
 
 ## Layout
 
 ```
 glaux/
-├── glaux.py                 # driver: setup / probe / list / build / submit / collect
+├── glaux.py                 # driver: setup / probe / list / build / clean / submit / collect
 ├── bench.py                 # deprecated: the old name for glaux.py; warns, then runs it
 ├── setup_wizard.py          # the guided `setup` (quick start)
 ├── ui.py                    # terminal output, prompts and menus
@@ -260,10 +263,35 @@ Where builds happen is set by `build_mode` in the `.cluster` file:
 - `job`: each build is a Slurm job on a compute node, and the runs wait on it
   with `--dependency=afterok`.
 
+`build_mode_cpu` and `build_mode_gpu` in the `.cluster` file set the mode per
+device and win over `build_mode`; `--build-mode` wins over everything. Use them
+where CPU and GPU builds need different places, e.g. CPU on the login node and
+GPU as jobs on a GPU node. On Stellar every build is `login`, and the GPU build
+has to happen on the login node `stellar-vis1`, so run `build` and `submit`
+from there.
+
 With `login`, `-xHost` and `Kokkos_ARCH_NATIVE` target the login node's CPU.
 If the compute nodes differ, name their arch in the env file, e.g.
 `--cflag=-xSAPPHIRERAPIDS` or `-DKokkos_ARCH_SPR=ON`. The GPU arch is always
 explicit (`-DKokkos_ARCH_HOPPER90=ON`, etc.), so login-node GPU builds are fine.
+
+### Cleaning up builds
+
+A build is not redone when its env file changes, so use `submit --rebuild`
+for that. To delete builds instead, `./glaux.py clean`:
+
+```bash
+./glaux.py clean della_GCC-13_OpenMPI --dry-run     # list what would go, with sizes
+./glaux.py clean della_GCC-13_OpenMPI               # remove all of its builds (asks first)
+./glaux.py clean stellar_NVHPC_OpenMPI-4.1.8 --device gpu     # only the GPU builds
+./glaux.py clean stellar_NVHPC_OpenMPI-4.1.8 --bench 'athenak-gpu-*'
+./glaux.py clean stellar_NVHPC_OpenMPI-4.1.8 --orphans -y     # also builds of renamed or deleted env files
+```
+
+It removes only `builds/<machine>/<code>-<variant>/` directories, never run
+directories, logs or `results/*.csv`. A build whose Slurm build job is still
+queued or running is skipped. Without a terminal it needs `--yes`. `submit`
+rebuilds whatever is missing.
 
 A build is skipped when the toolchain leaves the flags it needs empty, e.g. no
 GPU benchmarks for a toolchain without `ATHENAK_GPU_CMAKE_FLAGS`.
@@ -360,6 +388,27 @@ of every build and run job. It loads modules and sets:
 
 Any other runtime settings (`OMP_PROC_BIND`, `I_MPI_*`, `UCX_*`, …) can go
 in the same file.
+
+**One file for CPU and GPU.** When the two need different modules (e.g. a
+CUDA-aware MPI installed only on GPU nodes, so CPU binaries must not link it),
+the file can branch on `GLAUX_GPU_ENABLED`. `glaux.py` sets it explicitly,
+overriding your shell: `1` for AthenaK GPU builds and every GPU job, `0` for
+Athena++, AthenaK CPU and every CPU job, in the build scripts and at the top of
+each `job.sh`, so a binary is built and run in the same environment. Unset
+means `0`. Files that ignore it work as before. See
+`stellar_NVHPC_OpenMPI-4.1.8.env`:
+
+```bash
+if [[ ${GLAUX_GPU_ENABLED:-0} == 1 ]]; then
+  module load nvhpc/25.5 openmpi/cuda-12.9/nvhpc-25.5/4.1.8   # + ATHENAK_GPU_* flags
+else
+  module load nvhpc/25.5 openmpi/nvhpc-25.5/4.1.8             # + ATHENA_*, ATHENAK_CPU_* flags
+fi
+```
+
+With one such file per cluster, a bare `./glaux.py submit` builds and runs
+Athena++ (CPU) and AthenaK (CPU and GPU) without asking which toolchain.
+GPU jobs request GPUs with both `--gres=gpu:N` and `--gpus-per-node=N`.
 
 ## Profiling
 

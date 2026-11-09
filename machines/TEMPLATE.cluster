@@ -28,6 +28,11 @@ cpu_bind = ldoms
 # Kokkos_ARCH_NATIVE target the login node's CPU: name the compute nodes'
 # arch explicitly in the .env files if the two differ.
 build_mode    = login
+# Optional, per device (cpu or gpu), overriding build_mode: e.g. GPU builds as
+# jobs on a GPU node (the toolchain's CUDA-aware MPI may exist only there)
+# while CPU builds stay on the login node.  --build-mode overrides both.
+# build_mode_cpu = login
+# build_mode_gpu = job
 build_cpus    = 8          # parallel make jobs (keep modest on login nodes)
 build_time    = 00:45:00   # time limit for build jobs (build_mode = job)
 # Verification jobs (submit --verify): time limit and extra #SBATCH lines,

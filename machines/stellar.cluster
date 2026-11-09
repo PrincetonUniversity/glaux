@@ -1,9 +1,9 @@
-# Cluster description for bench.py (INI format, read by Python).
+# Cluster description for glaux.py (INI format, read by Python).
 # One file per cluster: machines/<cluster>.cluster
 # Every machines/<cluster>_*.env file shares these settings.
 #
-# Written by `bench.py setup` from sinfo; check with
-# `./bench.py probe stellar`.
+# Written by `glaux.py setup` from sinfo; check with
+# `./glaux.py probe stellar`.
 #
 # This file holds facts about the cluster and is committed.  Per-user
 # settings (Slurm account, mail_user, run_root, ...) go in user.ini instead:
@@ -22,13 +22,16 @@ srun_gpu_flags = --gpus-per-task=1
 # CPU binding for CPU jobs, exported as SLURM_CPU_BIND (srun's --cpu-bind).
 cpu_bind = ldoms
 # Where to compile:
-#   login -- in the shell running bench.py (default; e.g. Princeton RC
+#   login -- in the shell running glaux.py (default; e.g. Princeton RC
 #            clusters, whose compute nodes have no compilers)
 #   job   -- as Slurm jobs on compute nodes (runs depend on them)
 # Override per invocation with --build-mode.  With "login", -xHost and
 # Kokkos_ARCH_NATIVE target the login node's CPU: name the compute nodes'
 # arch explicitly in the .env files if the two differ.
 build_mode    = login
+# The AthenaK GPU build has to happen on the login node stellar-vis1, so run
+# `glaux.py build`/`submit` from there.  (To build per device somewhere else,
+# see build_mode_cpu/build_mode_gpu in TEMPLATE.cluster.)
 build_cpus    = 8          # parallel make jobs (keep modest on login nodes)
 build_time    = 00:45:00   # time limit for build jobs (build_mode = job)
 # Verification jobs (submit --verify): time limit and extra #SBATCH lines,
@@ -40,7 +43,7 @@ verify_step_time = 00:03:00
 verify_extra  =
 
 # Full-node steps use every core and GPU listed here; check the numbers
-# with `./bench.py probe <cluster>` on the cluster.
+# with `./glaux.py probe <cluster>` on the cluster.
 [cpu]
 cores_per_node = 96        # physical cores per node
 max_nodes      = 4         # largest multi-node CPU run to submit

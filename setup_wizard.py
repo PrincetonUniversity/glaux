@@ -672,6 +672,7 @@ class Context:
         self.cluster = getattr(args, "cluster", None)
         self.module_avail = getattr(args, "module_avail", None)
         self.module_show = getattr(args, "module_show", None)
+        self.rebuild = getattr(args, "rebuild", False)
         self.shown = {}             # module -> its dependencies, or None
         self.env = os.environ if env is None else env
         self.which = which
@@ -1083,13 +1084,16 @@ def step_verify(ctx):
     have = [m for m in ctx.machines if os.path.exists(
         os.path.join(glaux.MACHINES, m + ".env"))]
     names = " ".join(have or ctx.machines) or "<machine>"
-    cmd = "./glaux.py submit %s --verify" % names
+    cmd = "./glaux.py submit %s --verify%s" % (
+        names, " --rebuild" if ctx.rebuild else "")
     if have and ctx.which("sbatch") and ctx.confirm(
-            "Run `%s` now?  It first compiles every executable here, on "
-            "the login node, which takes a while." % cmd, True):
+            "Run `%s` now?  It first %s every executable (on the login "
+            "node unless the cluster builds as jobs), which takes a while."
+            % (cmd, "recompiles" if ctx.rebuild else "compiles missing"),
+            True):
         glaux.cmd_submit(argparse.Namespace(
             machine=have, bench=None, device=None, dry_run=ctx.dry_run,
-            build_mode=None, time=None, rebuild=False, no_build=False,
+            build_mode=None, time=None, rebuild=ctx.rebuild, no_build=False,
             verify=True, profiler="none", profile_steps="last"))
         ui.info("\nWhen the jobs finish, the PASS/FAIL table is in the "
                 "verify-report job's report.out (or run  "

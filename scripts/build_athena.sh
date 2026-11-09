@@ -8,7 +8,11 @@
 # configurations build at the same time without clobbering each other.
 # The toolchain's ATHENA_CONFIGURE_FLAGS are appended to the arguments, and
 # the token @HDF5@ is replaced by ATHENA_HDF5_FLAGS.
+#
+# Athena++ is CPU-only: GLAUX_GPU_ENABLED is forced to 0 (overriding the
+# caller's) before the env file is sourced.
 set -eo pipefail
+export GLAUX_GPU_ENABLED=0
 
 ENV_FILE=$(realpath "$1"); DEST=$2; shift 2
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -47,6 +51,7 @@ code=athena
 commit=$(git -C "$SRC" rev-parse HEAD)
 describe=$(git -C "$SRC" describe --always --dirty)
 env_file=$ENV_FILE
+gpu_enabled=$GLAUX_GPU_ENABLED
 configure_args=${args[*]}
 compiler=$(grep -m1 '^CXX' Makefile | sed 's/^CXX *:= *//')
 host=$(hostname)

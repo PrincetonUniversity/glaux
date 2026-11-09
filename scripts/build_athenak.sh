@@ -7,12 +7,21 @@
 # first; @ATHENAK@ in them is replaced by the AthenaK source directory.
 # ATHENAK_CPU_CXX_FLAGS or ATHENAK_GPU_CXX_FLAGS, if set, are passed whole
 # as -DCMAKE_CXX_FLAGS (so they may contain spaces).
+#
+# GLAUX_GPU_ENABLED is set here (1 for gpu, 0 for cpu), overriding whatever
+# the caller had, before the env file is sourced: the env file may load
+# different modules per device.
 set -eo pipefail
 
 ENV_FILE=$(realpath "$1"); DEST=$2; DEVICE=$3; shift 3
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SRC=$REPO/codes/athenak
 
+case $DEVICE in
+  cpu) export GLAUX_GPU_ENABLED=0 ;;
+  gpu) export GLAUX_GPU_ENABLED=1 ;;
+  *) echo "device must be cpu or gpu" >&2; exit 2 ;;
+esac
 source "$ENV_FILE"
 set -u
 
@@ -45,6 +54,7 @@ describe=$(git -C "$SRC" describe --always --dirty)
 kokkos=$(git -C "$SRC/kokkos" describe --tags --always)
 env_file=$ENV_FILE
 device=$DEVICE
+gpu_enabled=$GLAUX_GPU_ENABLED
 cmake_args=${args[*]}
 compiler=$(grep -m1 '^CMAKE_CXX_COMPILER:' "$DEST/build/CMakeCache.txt" | cut -d= -f2)
 host=$(hostname)

@@ -917,6 +917,43 @@ class TestToolchainStep(SetupCase):
                         REPO, "machines", machine + ".env"), names))
 
 
+class TestSetupRebuild(SetupCase):
+
+    def verify(self, rebuild):
+        ctx = self.context([""], cluster="tiger")      # confirm: default yes
+        ctx.rebuild = rebuild
+        ctx.machines = ["tiger_Intel-OneAPI_IntelMPI"]
+        ctx.which = fake_which("sbatch")
+        with mock.patch.object(glaux, "cmd_submit") as submit, quiet():
+            sw.step_verify(ctx)
+        return submit
+
+    def test_setup_passes_rebuild_to_the_verify_submit(self):
+        self.assertTrue(self.verify(True).call_args[0][0].rebuild)
+        self.assertFalse(self.verify(False).call_args[0][0].rebuild)
+
+    def test_the_context_reads_the_flag_and_defaults_to_off(self):
+        self.assertFalse(sw.Context(types.SimpleNamespace()).rebuild)
+        self.assertTrue(sw.Context(
+            types.SimpleNamespace(rebuild=True)).rebuild)
+
+    def test_setup_has_a_rebuild_option(self):
+        with mock.patch.object(glaux, "cmd_setup") as setup, \
+                mock.patch.object(sys, "argv", ["glaux.py", "setup",
+                                                "--rebuild"]):
+            glaux.main()
+        self.assertTrue(setup.call_args[0][0].rebuild)
+
+    def test_the_next_steps_name_the_flag(self):
+        ctx = self.context([], cluster="tiger")
+        ctx.rebuild = True
+        ctx.machines = ["tiger_Intel-OneAPI_IntelMPI"]
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            sw.step_verify(ctx)       # no sbatch: only prints what to run
+        self.assertIn("--verify --rebuild", out.getvalue())
+
+
 class TestWholeSetup(SetupCase):
 
     def test_new_cluster_from_start_to_verify(self):
