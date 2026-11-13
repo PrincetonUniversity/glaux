@@ -401,9 +401,9 @@ means `0`. Files that ignore it work as before. See
 
 ```bash
 if [[ ${GLAUX_GPU_ENABLED:-0} == 1 ]]; then
-  module load nvhpc/25.5 openmpi/cuda-12.9/nvhpc-25.5/4.1.8   # + ATHENAK_GPU_* flags
+  module load nvhpc/24.5 openmpi/cuda-12.4/nvhpc-24.5/4.1.6   # + ATHENAK_GPU_* flags
 else
-  module load nvhpc/25.5 openmpi/nvhpc-25.5/4.1.8             # + ATHENA_*, ATHENAK_CPU_* flags
+  module load nvhpc/22.5 openmpi/nvhpc-22.5/4.1.3             # + ATHENA_*, ATHENAK_CPU_* flags
 fi
 ```
 
