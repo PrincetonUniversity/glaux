@@ -660,6 +660,44 @@ class TestJobScripts(unittest.TestCase):
             [os.path.basename(p) for p in glob.glob(os.path.join(runs, "*"))],
             ["verify-cpu"])
 
+    def test_debug_builds_go_to_their_own_directories(self):
+        m = self.machine
+        release = m.build_dir("athena", "blast")
+        cmd = glaux.build_command(m, "athena", "blast")
+        self.assertNotIn("-debug", cmd)
+        m.debug = True
+        self.assertEqual(m.build_dir("athena", "blast"), release + "-debug")
+        cmd = glaux.build_command(m, "athena", "blast")
+        self.assertIn("-debug", cmd)
+        self.assertEqual(cmd[2], release + "-debug")
+        cmd = glaux.build_command(m, "athenak", "cpu")
+        self.assertEqual(cmd[-1], "-DCMAKE_BUILD_TYPE=Debug")
+        self.assertTrue(cmd[2].endswith("athenak-cpu-debug"))
+
+    def test_debug_flag_reaches_the_machines_and_the_job(self):
+        args = types.SimpleNamespace(
+            machine=["tiger_Intel-OneAPI_IntelMPI"], bench=["athena-mhd-node"],
+            device=None, dry_run=True, build_mode=None, profiler="none",
+            profile_steps="last", time=None, rebuild=False, no_build=True,
+            verify=False, debug=True)
+        self.assertTrue(all(m.debug for m in glaux.selected_machines(args)))
+        with mock.patch("sys.stdout", io.StringIO()):
+            glaux.cmd_submit(args)
+        runs = os.path.join(self.tmp.name, "runs", self.machine.name)
+        jobs = glob.glob(os.path.join(runs, "athena-mhd-node", "*-debug",
+                                      "job.sh"))
+        self.assertEqual(len(jobs), 1)
+        with open(jobs[0]) as f:
+            self.assertIn("athena-linwave-debug/athena", f.read())
+
+    def test_the_build_and_submit_commands_have_a_debug_option(self):
+        for cmd in ("build", "submit", "setup"):
+            with mock.patch.object(glaux, "cmd_" + cmd) as fn, \
+                    mock.patch.object(sys, "argv", ["glaux.py", cmd,
+                                                    "--debug"]):
+                glaux.main()
+            self.assertTrue(fn.call_args[0][0].debug, cmd)
+
 
 def row(machine, run, step, zcps):
     r = dict.fromkeys(glaux.FIELDS, "")

@@ -995,6 +995,20 @@ class TestSuggestedCommands(SetupCase):
             self.assertIn(prefix, out.getvalue())
 
 
+class TestSetupDebug(SetupCase):
+
+    def test_setup_passes_debug_to_the_verify_submit(self):
+        for debug in (True, False):
+            ctx = self.context([""], cluster="tiger")
+            ctx.debug = debug
+            ctx.machines = ["tiger_Intel-OneAPI_IntelMPI"]
+            ctx.which = fake_which("sbatch")
+            with mock.patch.object(glaux, "cmd_submit") as submit, quiet():
+                sw.step_verify(ctx)
+            self.assertEqual(submit.call_args[0][0].debug, debug)
+        self.assertFalse(sw.Context(types.SimpleNamespace()).debug)
+
+
 class TestWholeSetup(SetupCase):
 
     def test_new_cluster_from_start_to_verify(self):

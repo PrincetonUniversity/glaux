@@ -172,6 +172,10 @@ class Machine:
                      % (path, ", ".join(known_machines()) or "none"))
         self.env_file = os.path.abspath(path)
         self.name = os.path.basename(path)[:-len(".env")]
+        # Debug builds (configure.py -debug, CMAKE_BUILD_TYPE=Debug) live in
+        # their own <code>-<build>-debug directories, next to the optimized
+        # ones, and the benchmarks run those executables.
+        self.debug = False
         if "_" not in self.name:
             sys.exit("Machine file must be named <cluster>_<toolchain>.env")
         self.cluster = Cluster(self.name.split("_", 1)[0])
@@ -188,7 +192,8 @@ class Machine:
 
     def build_dir(self, code, build):
         return os.path.join(self.cluster.build_root, self.name,
-                            "%s-%s" % (code, build))
+                            "%s-%s%s" % (code, build,
+                                         DEBUG_SUFFIX if self.debug else ""))
 
     def can_build(self, code, build):
         """Whether this toolchain defines the flags `build` needs."""
@@ -253,20 +258,22 @@ def read_env_vars(env_file, names, gpu=False):
     return dict(zip(names, out.split("\0")))
 
 
-def machines_for(names):
-    if names:
-        return [Machine(n) for n in names]
-    return [Machine(n) for n in known_machines()]
+def machines_for(names, debug=False):
+    machines = [Machine(n) for n in (names or known_machines())]
+    for m in machines:
+        m.debug = debug
+    return machines
 
 
 def selected_machines(args):
     """The machines named on the command line, else the ones for the
     cluster (inferred, or --cluster) after asking, as `setup` does."""
+    debug = getattr(args, "debug", False)
     if args.machine:
-        return machines_for(args.machine)
+        return machines_for(args.machine, debug)
     sys.modules.setdefault("glaux", sys.modules[__name__])
     import setup_wizard
-    return machines_for(setup_wizard.choose_machines(args))
+    return machines_for(setup_wizard.choose_machines(args), debug)
 
 
 # --------------------------------------------------------------------------
@@ -433,15 +440,24 @@ run_step() {
 # --------------------------------------------------------------------------
 # Builds
 # --------------------------------------------------------------------------
+DEBUG_SUFFIX = "-debug"
+
+
 def build_command(machine, code, build):
     dest = machine.build_dir(code, build)
     if code == "athena":
         args = shlex.split(benchmarks.ATHENA_BUILDS[build])
+        if machine.debug:
+            args.append("-debug")
         script = os.path.join(REPO, "scripts", "build_athena.sh")
         return [script, machine.env_file, dest] + args
     device, extra = benchmarks.ATHENAK_BUILDS[build]
+    args = shlex.split(extra)
+    if machine.debug:
+        # After build_athenak.sh's -DCMAKE_BUILD_TYPE=Release, so it wins.
+        args.append("-DCMAKE_BUILD_TYPE=Debug")
     script = os.path.join(REPO, "scripts", "build_athenak.sh")
-    return [script, machine.env_file, dest, device] + shlex.split(extra)
+    return [script, machine.env_file, dest, device] + args
 
 
 def build_device(code, build):
@@ -693,7 +709,7 @@ def write_job(machine, entries, run_dir, job_name, device, time, desc,
         meta = dict(s)
         meta.update(label=label, step=s["label"], bench=b["name"],
                     code=b["code"], build=b["build"], device=b["device"],
-                    nlim=nlim or b["nlim"], profiler=prof,
+                    nlim=nlim or b["nlim"], profiler=prof, debug=machine.debug,
                     build_info="build_info.%s-%s.txt" % (b["code"], b["build"]))
         steps_meta.append(meta)
     lines += ["",
@@ -902,7 +918,9 @@ def collect_rows(run_root, cluster=None, machine=None):
             b0 = base.get(s["bench"])
             row = dict(cluster=meta["cluster"], machine=meta["machine"],
                        mode=meta.get("mode", "bench"), job=meta["bench"],
-                       bench=s["bench"], code=s["code"], build=s["build"],
+                       bench=s["bench"], code=s["code"],
+                       build=s["build"] + (DEBUG_SUFFIX if s.get("debug")
+                                           else ""),
                        device=s["device"], run=meta["created"], jobid=jobid,
                        run_dir=run_dir,
                        step=s.get("step", s["label"]), label=s["label"],
@@ -1130,7 +1148,10 @@ def clean_targets(machine, args):
     builds for that device (variants the suite doesn't know are kept then)."""
     root = os.path.join(machine.cluster.build_root, machine.name)
     if args.bench:
-        names = {"%s-%s" % (b["code"], b["build"]) for b in select(machine, args)}
+        names = set()
+        for b in select(machine, args):
+            name = "%s-%s" % (b["code"], b["build"])
+            names |= {name, name + DEBUG_SUFFIX}
     elif os.path.isdir(root):
         names = set(os.listdir(root))
     else:
@@ -1141,6 +1162,8 @@ def clean_targets(machine, args):
         if not os.path.isdir(path):
             continue
         code, _, build = name.partition("-")
+        if build.endswith(DEBUG_SUFFIX):
+            build = build[:-len(DEBUG_SUFFIX)]
         known = (benchmarks.ATHENA_BUILDS if code == "athena"
                  else benchmarks.ATHENAK_BUILDS if code == "athenak" else {})
         if args.device and (build not in known
@@ -1242,7 +1265,8 @@ def cmd_submit(args):
             continue
         jobs = []               # (shape, time, (benchmark, dep, script, dir))
         for b, dep in ready:
-            run_dir = os.path.join(m.cluster.run_root, m.name, b["name"], stamp)
+            run_dir = os.path.join(m.cluster.run_root, m.name, b["name"],
+                                   stamp + (DEBUG_SUFFIX if m.debug else ""))
             os.makedirs(run_dir, exist_ok=True)
             if args.profile_steps == "all":
                 profiled = {s["label"] for s in b["steps"]}
@@ -1438,6 +1462,9 @@ def main():
     sp.add_argument("--rebuild", action="store_true",
                     help="have the final `submit --verify` rebuild every "
                          "executable even if a build exists")
+    sp.add_argument("--debug", action="store_true",
+                    help="have the final `submit --verify` use debug builds "
+                         "(see `build --debug`)")
     sp.set_defaults(func=cmd_setup)
 
     sp = sub.add_parser("list", help="show machines and benchmarks")
@@ -1462,6 +1489,11 @@ def main():
                         help="after a failed build, carry on with the other "
                              "builds (and benchmarks) instead of stopping; "
                              "still exits 1 at the end")
+        sp.add_argument("--debug", action="store_true",
+                        help="compile in debug mode (Athena++ configure.py "
+                             "-debug, AthenaK CMAKE_BUILD_TYPE=Debug) into "
+                             "separate <code>-<build>-debug directories, "
+                             "and run those executables")
 
     sp = sub.add_parser("build", help="build executables")
     add_selection(sp)

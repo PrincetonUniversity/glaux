@@ -60,7 +60,7 @@ steps 1–3 below and asks before each change:
 It never overwrites a file, and running it again shows what is already
 set up. `--dry-run` prints what it would write. `--rebuild` makes the final
 `submit --verify` recompile every executable even if a build exists (e.g.
-after you edit a toolchain's `.env`). Off the cluster, use it
+after you edit a toolchain's `.env`). `--debug` makes it use debug builds (see `submit --debug`). Off the cluster, use it
 with `--cluster` and `--module-avail FILE`, where FILE is saved output of
 `module -t avail 2>&1`; add `--module-show DIR` with saved
 `module show <compiler> 2>&1` output as `DIR/show-<module with / as ->.txt`.
@@ -116,6 +116,7 @@ Useful options:
 | `--build-mode login\|job` | Override the cluster's `build_mode` (see below) |
 | `build` | Only build, e.g. to check a new toolchain compiles |
 | `--rebuild` | Rebuild even if `BUILD_OK` exists (e.g. after `git submodule update --remote`) |
+| `--debug` | Compile in debug mode (Athena++ `configure.py -debug`; AthenaK `CMAKE_BUILD_TYPE=Debug`) into separate `<code>-<build>-debug` directories, and run those executables. Run directories get a `-debug` suffix and `collect` reports the build as `<build>-debug` |
 | `clean` | Remove build directories (see [Cleaning up builds](#cleaning-up-builds)) |
 | `-k`, `--keep-going` | After a failed build, carry on with the other builds and benchmarks instead of stopping (still exits 1) |
 
