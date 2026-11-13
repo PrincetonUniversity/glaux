@@ -577,7 +577,8 @@ def step_command(machine, b, s, profiler, out_prefix, nlim=None,
     app = [exe, "-i", inp] + ["%s=%s" % kv for kv in sorted(overrides.items())]
     outer, inner = PROFILERS[profiler]
     cmd = shlex.split(outer.format(out=out_prefix)) + srun
-    cmd += ["env", "OMP_NUM_THREADS=%d" % s["threads"]]
+    if b["code"] != "athena":  # Athena++ is built without OpenMP
+        cmd += ["env", "OMP_NUM_THREADS=%d" % s["threads"]]
     cmd += shlex.split(inner.format(out=out_prefix)) + app
     return cmd
 

@@ -563,7 +563,9 @@ class TestJobScripts(unittest.TestCase):
         full, one = b["steps"][-1], b["steps"][0]
         cmd = glaux.step_command(self.machine, b, full, "none", "x",
                                  job=(1, 112))
-        self.assertEqual(cmd[:3], ["srun", "env", "OMP_NUM_THREADS=1"])
+        self.assertEqual(cmd[:2], ["srun", glaux.os.path.join(
+            self.machine.build_dir(b["code"], b["build"]), "athena")])
+        self.assertNotIn("env", cmd)
         cmd = glaux.step_command(self.machine, b, one, "none", "x",
                                  job=(1, 112))
         self.assertEqual(cmd[:3], ["srun", "--ntasks=1",
