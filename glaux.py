@@ -32,6 +32,15 @@ import ui
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 MACHINES = os.path.join(REPO, "machines")
+
+
+def command(env=None):
+    """How to run glaux in the commands we suggest: `uv run ./glaux.py`
+    when this run came from `uv run` (which sets UV_RUN_RECURSION_DEPTH),
+    else `./glaux.py`."""
+    env = os.environ if env is None else env
+    return ("uv run ./glaux.py" if env.get("UV_RUN_RECURSION_DEPTH")
+            else "./glaux.py")
 # Per-user settings (account, mail_user, paths); the first that exists wins.
 USER_CONFIGS = (os.path.join(REPO, "user.ini"), "~/.config/glaux/user.ini")
 
@@ -1386,7 +1395,8 @@ def cmd_setup(args):
 
 def main():
     p = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+        description=__doc__.replace("./glaux.py", command()),
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     look = p.add_mutually_exclusive_group()
     look.add_argument("--pretty", dest="ui_mode", action="store_const",
                       const="pretty",

@@ -975,6 +975,26 @@ class TestSetupRebuild(SetupCase):
         self.assertIn("--verify --rebuild", out.getvalue())
 
 
+class TestSuggestedCommands(SetupCase):
+
+    def test_command_follows_how_glaux_was_started(self):
+        self.assertEqual(glaux.command({}), "./glaux.py")
+        self.assertEqual(glaux.command({"UV_RUN_RECURSION_DEPTH": "1"}),
+                         "uv run ./glaux.py")
+
+    def test_next_steps_say_uv_run_under_uv(self):
+        ctx = self.context([], cluster="tiger")
+        ctx.machines = ["tiger_Intel-OneAPI_IntelMPI"]
+        for env, prefix in (({}, "  ./glaux.py submit"),
+                            ({"UV_RUN_RECURSION_DEPTH": "1"},
+                             "  uv run ./glaux.py submit")):
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch("sys.stdout", out):
+                sw.step_verify(ctx)
+            self.assertIn(prefix, out.getvalue())
+
+
 class TestWholeSetup(SetupCase):
 
     def test_new_cluster_from_start_to_verify(self):

@@ -234,8 +234,9 @@ def cluster_file_text(template, cluster, values):
     text = template.replace(
         "# Copy to machines/<cluster>.cluster and fill in.",
         "# Written by `glaux.py setup`%s; check with\n"
-        "# `./glaux.py probe %s`." % (" from sinfo" if values else
-                                      " (fill in cores and GPUs)", cluster))
+        "# `%s probe %s`." % (" from sinfo" if values else
+                              " (fill in cores and GPUs)", glaux.command(),
+                              cluster))
     return set_ini_values(text, values)
 
 
@@ -604,8 +605,8 @@ def with_cuda(tc, cuda, arch=None):
 def env_file_text(template, machine, tc):
     """TEMPLATE.env filled in for a toolchain."""
     header = ("# Toolchain %s: written by `glaux.py setup` from `module "
-              "avail`.\n# Check it with ./glaux.py submit %s --verify."
-              % (tc.name, machine))
+              "avail`.\n# Check it with %s submit %s --verify."
+              % (tc.name, glaux.command(), machine))
     text = re.sub(r"(?s)\A#!/usr/bin/env bash\n.*?\n\n",
                   "#!/usr/bin/env bash\n%s\n\n" % header, template)
     loads = "".join("module load %s\n" % m for m in tc.modules)
@@ -1084,8 +1085,8 @@ def step_verify(ctx):
     have = [m for m in ctx.machines if os.path.exists(
         os.path.join(glaux.MACHINES, m + ".env"))]
     names = " ".join(have or ctx.machines) or "<machine>"
-    cmd = "./glaux.py submit %s --verify%s" % (
-        names, " --rebuild" if ctx.rebuild else "")
+    cmd = "%s submit %s --verify%s" % (
+        glaux.command(), names, " --rebuild" if ctx.rebuild else "")
     if have and ctx.which("sbatch") and ctx.confirm(
             "Run `%s` now?  It first %s every executable (on the login "
             "node unless the cluster builds as jobs), which takes a while."
@@ -1097,12 +1098,12 @@ def step_verify(ctx):
             verify=True, profiler="none", profile_steps="last"))
         ui.info("\nWhen the jobs finish, the PASS/FAIL table is in the "
                 "verify-report job's report.out (or run  "
-                "./glaux.py collect --verify).")
+                "%s collect --verify)." % glaux.command())
         return
     if have and not ctx.which("sbatch"):
         ui.info("No sbatch here: run this on the cluster.")
-    ui.info("Next:\n  %s\n  ./glaux.py collect --verify   (when the jobs "
-            "finish)" % cmd)
+    ui.info("Next:\n  %s\n  %s collect --verify   (when the jobs "
+            "finish)" % (cmd, glaux.command()))
 
 
 def choose_machines(args, ctx=None):
@@ -1115,8 +1116,8 @@ def choose_machines(args, ctx=None):
     found = [m for m in glaux.known_machines()
              if m.startswith((cluster + "_", cluster + "-"))]
     if not found:
-        sys.exit("No machines/%s_*.env files: run `./glaux.py setup "
-                 "--cluster %s` first." % (cluster, cluster))
+        sys.exit("No machines/%s_*.env files: run `%s setup "
+                 "--cluster %s` first." % (cluster, glaux.command(), cluster))
     if len(found) == 1:
         ui.info("Using %s" % found[0])
         return found
