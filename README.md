@@ -283,9 +283,9 @@ for that. To delete builds instead, `./glaux.py clean`:
 ```bash
 ./glaux.py clean della_GCC-13_OpenMPI --dry-run     # list what would go, with sizes
 ./glaux.py clean della_GCC-13_OpenMPI               # remove all of its builds (asks first)
-./glaux.py clean stellar_NVHPC_OpenMPI-4.1.8 --device gpu     # only the GPU builds
-./glaux.py clean stellar_NVHPC_OpenMPI-4.1.8 --bench 'athenak-gpu-*'
-./glaux.py clean stellar_NVHPC_OpenMPI-4.1.8 --orphans -y     # also builds of renamed or deleted env files
+./glaux.py clean stellar_NVHPC_OpenMPI --device gpu     # only the GPU builds
+./glaux.py clean stellar_NVHPC_OpenMPI --bench 'athenak-gpu-*'
+./glaux.py clean stellar_NVHPC_OpenMPI --orphans -y     # also builds of renamed or deleted env files
 ```
 
 It removes only `builds/<machine>/<code>-<variant>/` directories, never run
@@ -396,7 +396,7 @@ overriding your shell: `1` for AthenaK GPU builds and every GPU job, `0` for
 Athena++, AthenaK CPU and every CPU job, in the build scripts and at the top of
 each `job.sh`, so a binary is built and run in the same environment. Unset
 means `0`. Files that ignore it work as before. See
-`stellar_NVHPC_OpenMPI-4.1.8.env`:
+`stellar_NVHPC_OpenMPI.env`:
 
 ```bash
 if [[ ${GLAUX_GPU_ENABLED:-0} == 1 ]]; then

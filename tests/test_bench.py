@@ -669,7 +669,7 @@ def row(machine, run, step, zcps):
 class TestOneEnvFileForCpuAndGpu(unittest.TestCase):
     """stellar's single env file: GLAUX_GPU_ENABLED picks CPU or GPU."""
 
-    MACHINE = "stellar_NVHPC_OpenMPI-4.1.8"
+    MACHINE = "stellar_NVHPC_OpenMPI"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -837,7 +837,7 @@ class TestBuildScripts(unittest.TestCase):
 class TestClean(unittest.TestCase):
     """`clean` against a fake build_root in a tempdir."""
 
-    MACHINE = "stellar_NVHPC_OpenMPI-4.1.8"
+    MACHINE = "stellar_NVHPC_OpenMPI"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
