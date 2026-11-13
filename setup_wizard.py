@@ -665,10 +665,12 @@ def run_cmd(argv, timeout=60):
 
 class Context:
     """Everything the steps need from outside: options, environment,
-    `which`, a command runner and a hostname.  Tests replace them."""
+    `which`, command runners, a hostname and the repository checkout.
+    Tests replace them."""
 
     def __init__(self, args, env=None, which=shutil.which, run=run_cmd,
-                 hostname=None, interactive=None):
+                 hostname=None, interactive=None, call=subprocess.call,
+                 repo=None):
         self.dry_run = getattr(args, "dry_run", False)
         self.cluster = getattr(args, "cluster", None)
         self.module_avail = getattr(args, "module_avail", None)
@@ -678,7 +680,9 @@ class Context:
         self.shown = {}             # module -> its dependencies, or None
         self.env = os.environ if env is None else env
         self.which = which
-        self.run = run
+        self.run = run              # captures output, with a timeout
+        self.call = call            # on the terminal (editor, git)
+        self.repo = glaux.REPO if repo is None else repo
         self.hostname = socket.gethostname() if hostname is None else hostname
         self.slurm_confs = [p for p in (self.env.get("SLURM_CONF"),)
                             + SLURM_CONFS if p]
@@ -754,7 +758,7 @@ class Context:
         if self.editor is None:
             self.editor = self.pick_editor()
         while True:
-            rc = subprocess.call(self.editor + [path])
+            rc = self.call(self.editor + [path])
             if rc:
                 ui.warn("%s exited with %d" % (self.editor[0], rc))
             problems = check(path) if check else []
@@ -769,18 +773,18 @@ def step_submodules(ctx):
     missing = [p for p in ("codes/athena/configure.py",
                            "codes/athenak/CMakeLists.txt",
                            "codes/athenak/kokkos/CMakeLists.txt")
-               if not os.path.exists(os.path.join(glaux.REPO, p))]
+               if not os.path.exists(os.path.join(ctx.repo, p))]
     if not missing:
         ui.info("Athena++ and AthenaK are checked out.")
         return
     ui.info("Missing: %s" % ", ".join(missing))
-    cmd = ["git", "-C", glaux.REPO, "submodule", "update", "--init",
+    cmd = ["git", "-C", ctx.repo, "submodule", "update", "--init",
            "--recursive"]
     if not ctx.confirm("Run `%s`?" % " ".join(cmd[3:]), True):
         return
     if ctx.dry_run:
         ui.info("[dry-run] would run %s" % " ".join(cmd))
-    elif subprocess.call(cmd):
+    elif ctx.call(cmd):
         ui.warn("git submodule update failed; run it yourself")
 
 

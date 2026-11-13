@@ -29,6 +29,18 @@ def fake_which(*names):
     return lambda name: "/usr/bin/" + name if name in names else None
 
 
+def no_call(argv):
+    """The default terminal command runner in tests: fail at once rather
+    than open a real editor or run git (e.g. when the answers get out of
+    step with the questions)."""
+    raise AssertionError("unexpected command: %s" % " ".join(argv))
+
+
+SUBMODULE_FILES = ("codes/athena/configure.py",
+                   "codes/athenak/CMakeLists.txt",
+                   "codes/athenak/kokkos/CMakeLists.txt")
+
+
 def quiet():
     """Silence stdout and stderr."""
     return mock.patch.multiple("sys", stdout=io.StringIO(),
@@ -632,18 +644,51 @@ class SetupCase(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def context(self, answers, dry_run=False, cluster="tiger", env=None,
-                which=None, run=None, hostname="tiger3", module_avail=None):
+                which=None, run=None, hostname="tiger3", module_avail=None,
+                call=no_call, submodules=True):
+        """A Context answering `answers` in turn, whose repository is a
+        scratch directory with the submodules checked out (unless
+        `submodules` is False), whatever the real checkout holds."""
         args = types.SimpleNamespace(dry_run=dry_run, cluster=cluster,
                                      module_avail=module_avail)
+        repo = os.path.join(self.dir, "checkout")
+        for p in SUBMODULE_FILES if submodules else ():
+            os.makedirs(os.path.dirname(os.path.join(repo, p)),
+                        exist_ok=True)
+            open(os.path.join(repo, p), "w").close()
         ctx = sw.Context(args, env={"USER": "me"} if env is None else env,
                          which=which or fake_which("vim"),
                          run=run or (lambda argv, timeout=60: (127, "")),
-                         hostname=hostname, interactive=True)
+                         hostname=hostname, interactive=True, call=call,
+                         repo=repo)
         p = mock.patch.object(ui, "_input",
                               side_effect=list(answers) + [EOFError])
         p.start()
         self.addCleanup(p.stop)
         return ctx
+
+
+class TestSubmodulesStep(SetupCase):
+
+    def test_checked_out_asks_nothing(self):
+        ctx = self.context([])
+        with quiet():
+            sw.step_submodules(ctx)
+
+    def test_missing_runs_git_submodule_update_in_the_repo(self):
+        calls = []
+        ctx = self.context([""], submodules=False,
+                           call=lambda argv: calls.append(argv) or 0)
+        with quiet():
+            sw.step_submodules(ctx)
+        self.assertEqual(calls, [["git", "-C", ctx.repo, "submodule",
+                                  "update", "--init", "--recursive"]])
+
+    def test_missing_but_declined_or_dry_run_runs_nothing(self):
+        for answer, dry_run in (("n", False), ("", True)):
+            ctx = self.context([answer], submodules=False, dry_run=dry_run)
+            with quiet():
+                sw.step_submodules(ctx)
 
 
 class TestUserIniStep(SetupCase):
@@ -677,7 +722,6 @@ class TestUserIniStep(SetupCase):
         self.assertFalse(os.path.exists(os.path.dirname(self.configs[1])))
 
     def test_editor_reopens_while_there_are_problems(self):
-        ctx = self.context(["", "", "", "y", "1", "y"])
         calls = []
 
         def editor(argv):
@@ -692,8 +736,8 @@ class TestUserIniStep(SetupCase):
                     f.write("\n[x]\nk = <todo>\n")
             return 0
 
-        with mock.patch.object(sw.subprocess, "call", side_effect=editor), \
-                quiet():
+        ctx = self.context(["", "", "", "y", "1", "y"], call=editor)
+        with quiet():
             sw.step_user_ini(ctx, "tiger")
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0][0], "vim")
