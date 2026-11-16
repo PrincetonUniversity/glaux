@@ -99,6 +99,7 @@ cp machines/TEMPLATE.env     machines/della_GCC-13_OpenMPI.env  # edit: modules,
 
 # 5. When jobs finish
 ./glaux.py collect                 # prints tables, writes results/della.csv
+                                   # (skips unfinished steps; --all keeps them)
 ```
 
 To compare toolchains, add more `della_*.env` files and pass them all to

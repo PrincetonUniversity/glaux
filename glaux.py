@@ -6,7 +6,7 @@
     ./glaux.py list    stellarai_Intel-OneAPI_IntelMPI
     ./glaux.py build   stellarai_Intel-OneAPI_IntelMPI [--build-mode job]
     ./glaux.py submit  stellarai_Intel-OneAPI_IntelMPI [--verify] [--bench 'athena-*']
-    ./glaux.py collect [--verify] [--cluster stellarai]
+    ./glaux.py collect [--verify] [--all] [--cluster stellarai]
 
 A machine is named by its env file, machines/<cluster>_<toolchain>.env; the
 cluster settings come from machines/<cluster>.cluster.  Benchmarks are
@@ -1388,6 +1388,9 @@ def cmd_collect(args):
                 and r["run"] == latest[(r["machine"], r["job"])]]
     else:
         rows = [r for r in rows if r["mode"] != "verify"]
+        if not args.all:
+            # Skip steps that never ran to completion (queued, cancelled...).
+            rows = [r for r in rows if r["done"]]
     if not rows:
         sys.exit("No results found under %s" % ", ".join(sorted(run_roots)))
     if args.verify:
@@ -1545,6 +1548,9 @@ def main():
     sp.add_argument("--verify", action="store_true",
                     help="report the latest --verify runs as PASS/FAIL "
                          "(exit status 1 if any failed)")
+    sp.add_argument("--all", action="store_true",
+                    help="keep steps that haven't finished (queued, "
+                         "cancelled, failed to start); skipped by default")
     sp.add_argument("-o", "--output",
                     help="write all collected rows to this CSV instead of "
                          "merging them into results/<cluster>.csv")
