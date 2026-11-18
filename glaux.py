@@ -8,8 +8,10 @@
     ./glaux.py submit  stellarai_Intel-OneAPI_IntelMPI [--verify] [--bench 'athena-*']
     ./glaux.py collect [--verify] [--all] [--cluster stellarai]
 
-A machine is named by its env file, machines/<cluster>_<toolchain>.env; the
-cluster settings come from machines/<cluster>.cluster.  Benchmarks are
+A machine is <cluster>_<node>_<toolchain>, from the [node:*] and
+[toolchain:*] sections of machines/<cluster>.cluster (stellar and tiger still
+use machines/<cluster>_<toolchain>.env files with machines/<cluster>.cluster
+for the cluster settings).  Benchmarks are
 defined in benchmarks.py.
 """
 
@@ -62,7 +64,8 @@ PROFILERS = {
 # Machines
 # --------------------------------------------------------------------------
 def read_ini(path):
-    cfg = configparser.ConfigParser(inline_comment_prefixes=("#",))
+    cfg = configparser.ConfigParser(inline_comment_prefixes=("#",),
+                                    interpolation=None)
     cfg.read(path)
     return cfg
 
@@ -89,22 +92,59 @@ def known_clusters():
                   if os.path.basename(p) != "TEMPLATE.cluster")
 
 
-def cluster_family(name):
-    """[cluster, name] for a node type <cluster>-<type> (della-amd), else
-    [name]."""
-    base = name.split("-", 1)[0]
-    return [base, name] if base != name else [name]
+def node_sections(cfg, kind):
+    """{name: {key: value}} for the [<kind>:<name>] sections of `cfg`."""
+    pre = kind + ":"
+    return {sec[len(pre):].strip(): dict(cfg[sec]) for sec in cfg.sections()
+            if sec.startswith(pre)}
+
+
+def cluster_machines(cluster):
+    """Machine names <cluster>_<node>_<toolchain> of a cluster file with
+    [node:*] and [toolchain:*] sections: one per node a toolchain lists."""
+    cfg = read_ini(os.path.join(MACHINES, cluster + ".cluster"))
+    nodes = node_sections(cfg, "node")
+    out = []
+    for tc, conf in node_sections(cfg, "toolchain").items():
+        for node in conf.get("nodes", "").replace(",", " ").split():
+            if node not in nodes:
+                sys.exit("%s.cluster: toolchain %r lists unknown node %r "
+                         "(nodes: %s)" % (cluster, tc, node,
+                                          ", ".join(nodes) or "none"))
+            out.append("%s_%s_%s" % (cluster, node, tc))
+    return out
+
+
+def is_sectioned(cluster):
+    """Whether machines/<cluster>.cluster defines [node:*] sections."""
+    path = os.path.join(MACHINES, cluster + ".cluster")
+    return os.path.exists(path) and bool(node_sections(read_ini(path),
+                                                       "node"))
 
 
 def known_machines():
-    """Names of the machines/<cluster>_<toolchain>.env files."""
-    return sorted(os.path.basename(p)[:-len(".env")]
-                  for p in glob.glob(os.path.join(MACHINES, "*.env"))
-                  if not os.path.basename(p).startswith("TEMPLATE"))
+    """Names of the machines: the machines/<cluster>_<toolchain>.env files
+    and the <cluster>_<node>_<toolchain> machines of new-style cluster
+    files."""
+    names = [os.path.basename(p)[:-len(".env")]
+             for p in glob.glob(os.path.join(MACHINES, "*.env"))
+             if not os.path.basename(p).startswith("TEMPLATE")]
+    for cluster in known_clusters():
+        names += cluster_machines(cluster)
+    return sorted(names)
 
 
 class Cluster:
-    def __init__(self, name):
+    """machines/<cluster>.cluster.  A new-style file has [node:*] and
+    [toolchain:*] sections; then `node` picks the node type this object
+    describes (None: just the cluster-wide settings, for run_root etc.).
+    An old-style file has [cpu] and [gpu] sections instead."""
+
+    # [node:<name>] keys that are not Slurm settings in their own right.
+    NODE_KEYS = ("partition", "extra", "cores_per_node", "max_nodes",
+                 "gpus_per_node", "cpu_node")
+
+    def __init__(self, name, node=None):
         if "_" in name:
             sys.exit("Cluster names cannot contain '_' (%r): machine names "
                      "are <cluster>_<toolchain>" % name)
@@ -116,30 +156,63 @@ class Cluster:
                      % (name, path, ", ".join(known_clusters()) or "none"))
         cfg = read_ini(path)
         self.name = name
+        self.node = node
+        self.nodes = node_sections(cfg, "node")
+        self.toolchains = node_sections(cfg, "toolchain")
         slurm = dict(cfg["slurm"]) if cfg.has_section("slurm") else {}
         paths = dict(cfg["paths"]) if cfg.has_section("paths") else {}
         # Where each setting came from, for `list`.
         self.source = dict.fromkeys(list(slurm) + list(paths), path)
+        cpu = dict(cfg["cpu"]) if cfg.has_section("cpu") else {}
+        gpu = dict(cfg["gpu"]) if cfg.has_section("gpu") else {}
+        if self.nodes and node is not None:
+            if node not in self.nodes:
+                sys.exit("%s.cluster has no node type %r (nodes: %s)"
+                         % (name, node, ", ".join(self.nodes)))
+            # A node type's settings override [slurm].  A GPU node type's
+            # CPU-device jobs run on the node type named by `cpu_node`
+            # (sites may refuse CPU-only jobs on GPU nodes), else on itself.
+            conf = dict(self.nodes[node])
+            ngpu = int(conf.get("gpus_per_node", 0) or 0)
+            cpu_node = conf.get("cpu_node") if ngpu else None
+            if cpu_node and cpu_node not in self.nodes:
+                sys.exit("%s.cluster: node %r has cpu_node = %r, which is "
+                         "not a node type (nodes: %s)" % (
+                             name, node, cpu_node, ", ".join(self.nodes)))
+            cconf = self.nodes[cpu_node] if cpu_node else conf
+            for dev, c in (("cpu", cconf), ("gpu", conf)):
+                if dev == "gpu" and not ngpu:
+                    continue
+                for key in ("partition", "extra"):
+                    if key in c:
+                        slurm["%s_%s" % (dev, key)] = c[key]
+                        self.source["%s_%s" % (dev, key)] = path
+            slurm.update({k: v for k, v in conf.items()
+                          if k not in self.NODE_KEYS})
+            cpu = {"cores_per_node": cconf.get("cores_per_node", 0),
+                   "max_nodes": cconf.get("max_nodes", 1)}
+            gpu = {"gpus_per_node": ngpu,
+                   "cores_per_node": conf.get("cores_per_node", 0),
+                   "max_nodes": conf.get("max_nodes", 1)} if ngpu else {}
+        elif self.nodes:
+            cpu = {"cores_per_node": 0}
         # The user file's [slurm] and [paths] apply to every cluster;
-        # [<cluster> slurm] and [<cluster> paths] to this one only.  A node
-        # type of a cluster, <cluster>-<type> (della-amd), also reads its
-        # cluster's sections, before its own.
+        # [<cluster> slurm] and [<cluster> paths] to this one only.
         user = user_config()
         if user:
             ucfg = read_ini(user)
-            names = cluster_family(name)
             for section, into in (("slurm", slurm), ("paths", paths)):
-                for sec in [section] + ["%s %s" % (n, section) for n in names]:
+                for sec in (section, "%s %s" % (name, section)):
                     if ucfg.has_section(sec):
                         into.update(ucfg[sec])
                         self.source.update(dict.fromkeys(ucfg[sec], user))
         self.slurm = {k: os.path.expandvars(v) for k, v in slurm.items()}
-        self.cores_per_node = cfg.getint("cpu", "cores_per_node")
-        self.max_nodes = cfg.getint("cpu", "max_nodes", fallback=1)
-        self.gpus_per_node = cfg.getint("gpu", "gpus_per_node", fallback=0)
-        self.gpu_cores_per_node = cfg.getint("gpu", "cores_per_node",
-                                             fallback=self.cores_per_node)
-        self.gpu_max_nodes = cfg.getint("gpu", "max_nodes", fallback=1)
+        self.cores_per_node = int(cpu["cores_per_node"])
+        self.max_nodes = int(cpu.get("max_nodes", 1))
+        self.gpus_per_node = int(gpu.get("gpus_per_node", 0))
+        self.gpu_cores_per_node = int(gpu.get("cores_per_node",
+                                              self.cores_per_node))
+        self.gpu_max_nodes = int(gpu.get("max_nodes", 1))
         self.build_root = expand(paths.get("build_root") or
                                  os.path.join(REPO, "builds"))
         self.run_root = expand(paths.get("run_root") or
@@ -161,21 +234,34 @@ class Cluster:
 
 
 class Machine:
-    """A cluster + toolchain, defined by machines/<cluster>_<toolchain>.env."""
+    """A cluster + toolchain.  Old style: machines/<cluster>_<toolchain>.env.
+    New style: <cluster>_<node>_<toolchain>, from the [node:<node>] and
+    [toolchain:<toolchain>] sections of machines/<cluster>.cluster."""
+
+    FLAG_NAMES = ("ATHENA_CONFIGURE_FLAGS", "ATHENA_HDF5_FLAGS",
+                  "ATHENAK_CPU_CMAKE_FLAGS", "ATHENAK_GPU_CMAKE_FLAGS")
 
     def __init__(self, name):
-        path = name if name.endswith(".env") else os.path.join(MACHINES,
-                                                               name + ".env")
-        if not os.path.exists(path):
-            sys.exit("No such machine file: %s\nAvailable machines: %s\n"
-                     "(to add one, copy machines/TEMPLATE.env)"
-                     % (path, ", ".join(known_machines()) or "none"))
+        self.debug = False
+        env_path = name if name.endswith(".env") else os.path.join(
+            MACHINES, name + ".env")
+        if os.path.exists(env_path):
+            self._init_env_file(env_path)
+        elif name.count("_") == 2 and not name.endswith(".env") and \
+                name.split("_")[0] in known_clusters():
+            self._init_sections(name)
+        else:
+            sys.exit("No such machine: %s\nAvailable machines: %s\n"
+                     "(to add one, copy machines/TEMPLATE.cluster)"
+                     % (name, ", ".join(known_machines()) or "none"))
+
+    def _init_env_file(self, path):
         self.env_file = os.path.abspath(path)
         self.name = os.path.basename(path)[:-len(".env")]
+        self.toolchain = None
         # Debug builds (configure.py -debug, CMAKE_BUILD_TYPE=Debug) live in
         # their own <code>-<build>-debug directories, next to the optimized
         # ones, and the benchmarks run those executables.
-        self.debug = False
         if "_" not in self.name:
             sys.exit("Machine file must be named <cluster>_<toolchain>.env")
         self.cluster = Cluster(self.name.split("_", 1)[0])
@@ -183,12 +269,87 @@ class Machine:
         # only on GPU nodes), so read it once per device.  Athena++ and the
         # AthenaK CPU flags come from the CPU reading, the AthenaK GPU flags
         # from the GPU one.
-        names = ("ATHENA_CONFIGURE_FLAGS", "ATHENA_HDF5_FLAGS",
-                 "ATHENAK_CPU_CMAKE_FLAGS", "ATHENAK_GPU_CMAKE_FLAGS")
-        self.vars = read_env_vars(self.env_file, names)
-        self.gpu_vars = (read_env_vars(self.env_file, names, gpu=True)
+        self.vars = read_env_vars(self.env_file, self.FLAG_NAMES)
+        self.gpu_vars = (read_env_vars(self.env_file, self.FLAG_NAMES,
+                                       gpu=True)
                          if self.cluster.gpus_per_node else dict.fromkeys(
-                             names, ""))
+                             self.FLAG_NAMES, ""))
+
+    def _init_sections(self, name):
+        self.name = name
+        self.env_file = None
+        cluster, node, toolchain = name.split("_")
+        if name not in cluster_machines(cluster):
+            sys.exit("No such machine: %s\nAvailable machines: %s"
+                     % (name, ", ".join(known_machines())))
+        self.cluster = Cluster(cluster, node)
+        self.toolchain = tc = self.cluster.toolchains[toolchain]
+        if "athenak_gpu" in tc and not self.cluster.gpus_per_node:
+            sys.exit("%s.cluster: toolchain %r sets athenak_gpu but node %r "
+                     "has no GPUs" % (cluster, toolchain, node))
+        cpu = {"ATHENA_CONFIGURE_FLAGS": tc.get("athena", ""),
+               "ATHENA_HDF5_FLAGS": tc.get("athena_hdf5", ""),
+               "ATHENAK_CPU_CMAKE_FLAGS": tc.get("athenak_cpu", ""),
+               "ATHENAK_GPU_CMAKE_FLAGS": ""}
+        self.vars = cpu
+        self.gpu_vars = (dict(cpu, ATHENAK_GPU_CMAKE_FLAGS=tc.get(
+            "athenak_gpu", "")) if self.cluster.gpus_per_node
+            else dict.fromkeys(self.FLAG_NAMES, ""))
+        if "NATIVE" in tc.get("athenak_cpu", "") and \
+                self.cluster.get("build_mode", "login") == "login":
+            print("WARNING: %s: Kokkos_ARCH_NATIVE targets the login node's "
+                  "CPU, not the compute nodes' (build_mode = login)" % name,
+                  file=sys.stderr)
+
+    def setup_script(self, device):
+        """Shell lines that set up the environment to build or run `device`
+        code: the toolchain's modules and exports.  Always sets
+        GLAUX_GPU_ENABLED, never inherited from the caller's shell."""
+        if self.toolchain is None:
+            return "export %s=%s\nsource %s" % (
+                GPU_TOGGLE, gpu_toggle(device), shlex.quote(self.env_file))
+        tc, dev = self.toolchain, device
+
+        def get(key):
+            """The shared `key` followed by the device's `key_<device>`."""
+            return "\n".join(x for x in (tc.get(key, ""),
+                                         tc.get("%s_%s" % (key, dev), ""))
+                             if x)
+
+        build_dir = os.path.join(self.cluster.build_root, self.name)
+        lines = ["export %s=%s" % (GPU_TOGGLE, gpu_toggle(device)),
+                 "module purge"]
+        lines += ["module load %s" % m for m in get("modules").split()]
+        lines += ["export " + line.strip()
+                  for line in get("env").splitlines() if line.strip()]
+        flags = [("ATHENA_CONFIGURE_FLAGS", "athena"),
+                 ("ATHENA_HDF5_FLAGS", "athena_hdf5")] if dev == "cpu" else []
+        flags += [("ATHENAK_%s_CMAKE_FLAGS" % dev.upper(), "athenak_" + dev),
+                  ("ATHENAK_%s_CXX_FLAGS" % dev.upper(),
+                   "athenak_%s_cxx" % dev)]
+        for var, key in flags:
+            if tc.get(key):
+                lines.append('export %s="%s"' % (var, tc[key]))
+        return "\n".join(lines).replace("{build_dir}", build_dir)
+
+    def setup_file(self, device):
+        """A file to source (see setup_script) for build scripts: the .env
+        file, or one written under the machine's build directory."""
+        if self.toolchain is None:
+            return self.env_file
+        path = os.path.join(self.cluster.build_root, self.name,
+                            "setup-%s.sh" % device)
+        text = self.setup_script(device) + "\n"
+        try:
+            with open(path) as f:
+                if f.read() == text:
+                    return path
+        except OSError:
+            pass
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+        return path
 
     def build_dir(self, code, build):
         return os.path.join(self.cluster.build_root, self.name,
@@ -453,14 +614,14 @@ def build_command(machine, code, build):
         if machine.debug:
             args.append("-debug")
         script = os.path.join(REPO, "scripts", "build_athena.sh")
-        return [script, machine.env_file, dest] + args
+        return [script, machine.setup_file("cpu"), dest] + args
     device, extra = benchmarks.ATHENAK_BUILDS[build]
     args = shlex.split(extra)
     if machine.debug:
         # After build_athenak.sh's -DCMAKE_BUILD_TYPE=Release, so it wins.
         args.append("-DCMAKE_BUILD_TYPE=Debug")
     script = os.path.join(REPO, "scripts", "build_athenak.sh")
-    return [script, machine.env_file, dest, device] + args
+    return [script, machine.setup_file(device), dest, device] + args
 
 
 def build_device(code, build):
@@ -672,10 +833,9 @@ def write_job(machine, entries, run_dir, job_name, device, time, desc,
              "cd %s" % shlex.quote(run_dir),
              "# Source before set -u: modulefiles (e.g. anaconda3) may read",
              "# unset variables such as PS1 in a batch shell.",
-             "# The env file branches on this (modules that exist only on GPU",
-             "# nodes); set it here so it matches how the code was built.",
-             "export %s=%s" % (GPU_TOGGLE, gpu_toggle(device)),
-             "source %s" % shlex.quote(machine.env_file),
+             "# The setup branches on GLAUX_GPU_ENABLED (modules that exist",
+             "# only on GPU nodes); it is set to match how the code was built.",
+             machine.setup_script(device),
              "set -u"]
     if not gpu and cl.get("cpu_bind"):
         lines.append("export SLURM_CPU_BIND=%s" % cl.get("cpu_bind"))
@@ -1081,9 +1241,12 @@ def node_shapes(sinfo_text):
 def cmd_probe(args):
     """Compare each cluster file's node sizes with what Slurm reports."""
     names = args.cluster or known_clusters()
+    clusters = []
     for name in names:
-        cl = Cluster(name)
-        print(cl.name)
+        base = Cluster(name)
+        clusters += [Cluster(name, n) for n in base.nodes] or [base]
+    for cl in clusters:
+        print("%s%s" % (cl.name, " (%s)" % cl.node if cl.node else ""))
         for device, cores, gpus in (
                 ("cpu", cl.cores_per_node, 0),
                 ("gpu", cl.gpu_cores_per_node, cl.gpus_per_node)):
@@ -1106,6 +1269,11 @@ def cmd_probe(args):
                 ok = c == cores and (device == "cpu" or g == gpus)
                 print("    %4d nodes: %3d cores, %d GPUs  %s" % (
                     n, c, g, "ok" if ok else "<-- differs"))
+
+
+def cmd_setup_file(args):
+    """Print the path of the environment setup file for a machine."""
+    print(Machine(args.machine).setup_file(args.device))
 
 
 def cmd_build(args):
@@ -1185,8 +1353,8 @@ def clean_targets(machine, args):
 
 def orphan_targets(machines):
     """Build directories under the machines' clusters' build roots that
-    belong to no machines/*.env file any more (e.g. after a rename).  Only
-    directories named <cluster>_... or <cluster>-..._... are considered."""
+    belong to no machine any more (e.g. after a rename).  Only directories
+    named <cluster>_... are considered."""
     known = set(known_machines())
     out, seen = [], set()
     for m in machines:
@@ -1196,8 +1364,7 @@ def orphan_targets(machines):
         seen.add(root)
         for name in sorted(os.listdir(root)):
             if (name not in known and "_" in name
-                    and name.startswith((m.cluster.name + "_",
-                                         m.cluster.name + "-"))
+                    and name.startswith(m.cluster.name + "_")
                     and os.path.isdir(os.path.join(root, name))):
                 out.append((os.path.join(root, name), None))
     return out
@@ -1485,6 +1652,13 @@ def main():
     sp.add_argument("cluster", nargs="*",
                     help="cluster names (default: all in machines/)")
     sp.set_defaults(func=cmd_probe)
+
+    sp = sub.add_parser("setup-file", help="write and print the environment "
+                                           "setup file of a machine (for "
+                                           "scripts/build_hdf5.sh)")
+    sp.add_argument("machine")
+    sp.add_argument("--device", choices=("cpu", "gpu"), default="cpu")
+    sp.set_defaults(func=cmd_setup_file)
 
     def add_build_mode(sp):
         sp.add_argument("--build-mode", choices=["login", "job"],

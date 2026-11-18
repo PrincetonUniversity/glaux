@@ -779,13 +779,13 @@ class TestClusterSteps(SetupCase):
         with quiet():
             self.assertEqual(sw.choose_cluster(ctx), "stellarai")
 
-    def test_machines_include_the_clusters_node_types(self):
-        for name in ("c_A", "c-amd_B", "cx_C"):
+    def test_machines_are_the_clusters_own_only(self):
+        for name in ("c_A", "c_B", "cx_C"):
             with open(os.path.join(self.machines, name + ".env"), "w"):
                 pass
         ctx = self.context(["1"], cluster="c")
         with quiet():
-            self.assertEqual(sw.choose_machines(None, ctx), ["c-amd_B", "c_A"])
+            self.assertEqual(sw.choose_machines(None, ctx), ["c_A", "c_B"])
 
     def test_account_guess(self):
         run = fake_run({"sacctmgr": (0, "astro|\nphys|\nastro|\n")})

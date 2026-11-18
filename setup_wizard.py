@@ -1007,6 +1007,11 @@ def step_toolchains(ctx, cluster, gpu):
     have = [m for m in glaux.known_machines()
             if m.split("_", 1)[0] == cluster]
     ctx.machines += have
+    if glaux.is_sectioned(cluster):
+        ui.info("machines/%s.cluster defines its node types and toolchains: "
+                "edit its [node:*] and [toolchain:*] sections to add more.\n"
+                "Machines: %s" % (cluster, ", ".join(have) or "none"))
+        return
     if have:
         ui.info("Existing: %s" % ", ".join(have))
         if not ctx.confirm("Set up another toolchain?", False):
@@ -1075,8 +1080,8 @@ def step_check(ctx, cluster):
     if os.path.exists(os.path.join(glaux.MACHINES, cluster + ".cluster")) \
             and ctx.which("sinfo"):
         glaux.cmd_probe(argparse.Namespace(cluster=[cluster]))
-    have = [m for m in ctx.machines if os.path.exists(
-        os.path.join(glaux.MACHINES, m + ".env"))]
+    known = glaux.known_machines()
+    have = [m for m in ctx.machines if m in known]
     if not have:
         ui.info("Nothing to check yet%s." % (
             " (dry run: no files written)" if ctx.dry_run else ""))
@@ -1087,8 +1092,8 @@ def step_check(ctx, cluster):
 def step_verify(ctx):
     """Offer `submit --verify` for the machines set up, and say what next."""
     ui.heading("Verify")
-    have = [m for m in ctx.machines if os.path.exists(
-        os.path.join(glaux.MACHINES, m + ".env"))]
+    known = glaux.known_machines()
+    have = [m for m in ctx.machines if m in known]
     names = " ".join(have or ctx.machines) or "<machine>"
     cmd = "%s submit %s --verify%s%s" % (
         glaux.command(), names, " --rebuild" if ctx.rebuild else "",
@@ -1114,16 +1119,15 @@ def step_verify(ctx):
 
 
 def choose_machines(args, ctx=None):
-    """Names of the machines/<cluster>_<toolchain>.env files that `build`
-    and `submit` should use when none are named: those of the cluster
-    (--cluster, else inferred as in setup) and of its node types
-    (<cluster>-<type>_<toolchain>), asking which when several."""
+    """Names of the machines that `build` and `submit` should use when none
+    are named: those of the cluster (--cluster, else inferred as in setup),
+    asking which when several."""
     ctx = ctx or Context(args)
     cluster = choose_cluster(ctx)
     found = [m for m in glaux.known_machines()
-             if m.startswith((cluster + "_", cluster + "-"))]
+             if m.startswith(cluster + "_")]
     if not found:
-        sys.exit("No machines/%s_*.env files: run `%s setup "
+        sys.exit("No machines for cluster %s: run `%s setup "
                  "--cluster %s` first." % (cluster, glaux.command(), cluster))
     if len(found) == 1:
         ui.info("Using %s" % found[0])

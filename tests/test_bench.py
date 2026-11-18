@@ -338,14 +338,6 @@ class TestUserConfig(unittest.TestCase):
         self.assertTrue(cl.source["account"].endswith("repo.ini"))
         self.assertTrue(cl.source["cpu_partition"].endswith("c.cluster"))
 
-    def test_node_types_read_their_clusters_sections(self):
-        ini = {"repo.ini": "[c slurm]\naccount = a\nmail_user = m\n"
-                           "[c-amd slurm]\naccount = b\n"}
-        cl = self.cluster(ini, "c-amd")
-        self.assertEqual((cl.get("account"), cl.get("mail_user")), ("b", "m"))
-        self.assertEqual(self.cluster(ini, "c").get("account"), "a")
-        self.assertEqual(glaux.cluster_family("c"), ["c"])
-
     def test_first_user_file_wins_with_a_warning(self):
         stderr = io.StringIO()
         with mock.patch("sys.stderr", stderr):
@@ -393,6 +385,147 @@ class TestNames(unittest.TestCase):
         self.assertIn("'_'", str(e.exception.code))
 
 
+SECTIONED = """\
+[slurm]
+cpu_bind = ldoms
+srun_gpu_flags = --gpus-per-task=1
+[node:cpun]
+partition = cpu
+extra = --exclusive;--constraint=cpun
+cores_per_node = 96
+max_nodes = 3
+[node:gpun]
+partition = gpu
+extra = --exclusive
+cores_per_node = 48
+gpus_per_node = 2
+cpu_node = cpun
+srun_gpu_flags = --gpus-per-task=2
+[toolchain:GCC-OMPI]
+nodes = cpun
+modules = gcc openmpi
+env = OMP_PLACES=cores
+      HDF5DIR={build_dir}/hdf5
+athena = --cxx=g++
+athenak_cpu = -DX
+[toolchain:CUDA]
+nodes = gpun
+modules = nvhpc
+modules_cpu = ompi-cpu
+modules_gpu = ompi-gpu
+athenak_cpu = -DCPU
+athenak_gpu = -DGPU @ATHENAK@
+athenak_gpu_cxx = -Xf a
+"""
+
+
+class TestSectionedCluster(unittest.TestCase):
+    """machines/<cluster>.cluster with [node:*] and [toolchain:*]."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.mkdir(os.path.join(self.tmp.name, "machines"))
+        with open(os.path.join(self.tmp.name, "machines", "c.cluster"),
+                  "w") as f:
+            f.write(SECTIONED)
+        self.user = os.path.join(self.tmp.name, "user.ini")
+        for patch in (mock.patch.object(glaux, "MACHINES", os.path.join(
+                          self.tmp.name, "machines")),
+                      mock.patch.object(glaux, "USER_CONFIGS", (self.user,))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_machines_are_cluster_node_toolchain(self):
+        self.assertEqual(glaux.cluster_machines("c"),
+                         ["c_cpun_GCC-OMPI", "c_gpun_CUDA"])
+        self.assertIn("c_gpun_CUDA", glaux.known_machines())
+        self.assertTrue(glaux.is_sectioned("c"))
+
+    def test_node_sections_override_slurm_and_set_sizes(self):
+        cpu = glaux.Machine("c_cpun_GCC-OMPI").cluster
+        self.assertEqual((cpu.cores_per_node, cpu.max_nodes,
+                          cpu.gpus_per_node, cpu.get("cpu_partition"),
+                          cpu.get("cpu_extra"), cpu.get("cpu_bind")),
+                         (96, 3, 0, "cpu", "--exclusive;--constraint=cpun",
+                          "ldoms"))
+        gpu = glaux.Machine("c_gpun_CUDA").cluster
+        self.assertEqual((gpu.gpus_per_node, gpu.gpu_cores_per_node,
+                          gpu.get("gpu_partition"), gpu.get("srun_gpu_flags")),
+                         (2, 48, "gpu", "--gpus-per-task=2"))
+        # CPU jobs of a GPU machine run on its cpu_node.
+        self.assertEqual((gpu.cores_per_node, gpu.max_nodes,
+                          gpu.get("cpu_partition"), gpu.get("cpu_extra"),
+                          gpu.get("cpu_node")),
+                         (96, 3, "cpu", "--exclusive;--constraint=cpun", ""))
+
+    def test_unknown_cpu_node_is_reported(self):
+        with open(os.path.join(self.tmp.name, "machines", "c.cluster"),
+                  "a") as f:
+            f.write("[node:bad]\ngpus_per_node = 1\ncpu_node = nope\n"
+                    "cores_per_node = 4\n[toolchain:T]\nnodes = bad\n")
+        with self.assertRaises(SystemExit) as e:
+            glaux.Machine("c_bad_T")
+        self.assertIn("nope", str(e.exception.code))
+
+    def test_user_file_overrides_node_sections(self):
+        with open(self.user, "w") as f:
+            f.write("[c slurm]\ncpu_partition = mine\n")
+        cl = glaux.Machine("c_cpun_GCC-OMPI").cluster
+        self.assertEqual(cl.get("cpu_partition"), "mine")
+
+    def test_cpu_setup_script(self):
+        m = glaux.Machine("c_gpun_CUDA")
+        self.assertEqual(m.setup_script("cpu").splitlines(), [
+            "export GLAUX_GPU_ENABLED=0", "module purge",
+            "module load nvhpc", "module load ompi-cpu",
+            'export ATHENAK_CPU_CMAKE_FLAGS="-DCPU"'])
+
+    def test_gpu_setup_script_has_gpu_modules_and_flags_only(self):
+        m = glaux.Machine("c_gpun_CUDA")
+        self.assertEqual(m.setup_script("gpu").splitlines(), [
+            "export GLAUX_GPU_ENABLED=1", "module purge",
+            "module load nvhpc", "module load ompi-gpu",
+            'export ATHENAK_GPU_CMAKE_FLAGS="-DGPU @ATHENAK@"',
+            'export ATHENAK_GPU_CXX_FLAGS="-Xf a"'])
+
+    def test_env_lines_and_build_dir(self):
+        m = glaux.Machine("c_cpun_GCC-OMPI")
+        script = m.setup_script("cpu")
+        self.assertIn("export OMP_PLACES=cores", script)
+        self.assertIn("export HDF5DIR=%s/c_cpun_GCC-OMPI/hdf5"
+                      % m.cluster.build_root, script)
+
+    def test_flags_decide_what_can_be_built(self):
+        cpu, gpu = glaux.Machine("c_cpun_GCC-OMPI"), glaux.Machine("c_gpun_CUDA")
+        self.assertTrue(cpu.can_build("athena", "linwave"))
+        self.assertFalse(cpu.can_build("athenak", "gpu"))
+        self.assertTrue(gpu.can_build("athenak", "gpu"))
+
+    def test_setup_file_is_written_once_and_sourceable(self):
+        m = glaux.Machine("c_cpun_GCC-OMPI")
+        m.cluster.build_root = self.tmp.name
+        path = m.setup_file("cpu")
+        self.assertEqual(path, m.setup_file("cpu"))
+        with open(path) as f:
+            self.assertEqual(f.read(), m.setup_script("cpu") + "\n")
+
+    def test_gpu_flags_need_gpus(self):
+        with open(os.path.join(self.tmp.name, "machines", "c.cluster"),
+                  "a") as f:
+            f.write("[toolchain:Bad]\nnodes = cpun\nathenak_gpu = -x\n")
+        with self.assertRaises(SystemExit):
+            glaux.Machine("c_cpun_Bad")
+
+    def test_unknown_node_in_toolchain_is_reported(self):
+        with open(os.path.join(self.tmp.name, "machines", "c.cluster"),
+                  "a") as f:
+            f.write("[toolchain:Bad]\nnodes = nope\n")
+        with self.assertRaises(SystemExit) as e:
+            glaux.cluster_machines("c")
+        self.assertIn("nope", str(e.exception.code))
+
+
 class TestEnvFile(unittest.TestCase):
 
     NAMES = ("ATHENA_CONFIGURE_FLAGS", "ATHENAK_GPU_CMAKE_FLAGS")
@@ -426,6 +559,9 @@ class TestEnvFile(unittest.TestCase):
 
     def test_committed_env_files_source_cleanly(self):
         for name in glaux.known_machines():
+            if not os.path.exists(os.path.join(REPO, "machines",
+                                               name + ".env")):
+                continue
             for gpu in (False, True):
                 with self.subTest(machine=name, gpu=gpu):
                     with open(os.path.join(REPO, "machines",
