@@ -346,6 +346,23 @@ sweep 112×1, 56×2, 28×4, 14×8, 7×16. `./glaux.py probe <cluster>`, run on t
 cluster, compares them with `sinfo` (physical cores, not hyperthreads), and
 every job prints a `WARNING` line if its node has a different core count.
 
+**Cluster files with several node types.** A cluster whose nodes differ (della:
+AMD Genoa, Intel Cascade Lake, A100 GPU nodes) keeps everything in one
+`machines/<cluster>.cluster`, with no `.env` files: a `[node:<node>]` section per
+node type (`partition`, `extra`, `cores_per_node`, `max_nodes`, and
+`gpus_per_node` for GPU nodes) and a `[toolchain:<name>]` section per toolchain
+(`nodes`, `modules`, `env` with one `NAME=value` per line, and the build flags
+`athena`, `athena_hdf5`, `athenak_cpu`, `athenak_gpu`, `athenak_*_cxx`;
+`modules_cpu`, `env_cpu`, `modules_gpu` and `env_gpu` add to the shared ones for
+one device). Each node a toolchain lists is one machine,
+`<cluster>_<node>_<toolchain>` (`della_genoa_AOCC-5.0-OpenMPI-4.1.6`); section
+names cannot contain `_`. Settings layer as `[slurm]` < `[node:*]` < `user.ini`.
+`glaux.py` writes the module and export lines from the toolchain into each job
+script, and into `<build_root>/<machine>/setup-<device>.sh` for the build scripts
+(`./glaux.py setup-file <machine>` prints it, e.g. for `scripts/build_hdf5.sh`).
+`machines/della.cluster` is the worked example. Stellar and tiger still use the
+older `.cluster` + `<cluster>_<toolchain>.env` pair.
+
 **`user.ini`** (INI, never committed) holds your own settings: Slurm account,
 `mail_user`, and where runs and builds go. `glaux.py` reads the first of
 
@@ -354,10 +371,7 @@ every job prints a `WARNING` line if its node has a different core count.
 
 and warns if both exist. `[slurm]` and `[paths]` apply to every cluster;
 `[<cluster> slurm]` and `[<cluster> paths]` to one, and win over the shared
-sections. A node type of a cluster, such as `della-amd` (its own
-`machines/della-amd.cluster`, e.g. with `--constraint=genoa` in `cpu_extra`),
-also reads `[della slurm]` and `[della paths]`, before its own sections; and
-`build`/`submit` on della offer its toolchains too. Any key there overrides
+sections. Any key there overrides
 the `.cluster` file:
 
 ```ini
