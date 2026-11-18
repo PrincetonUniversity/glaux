@@ -1,22 +1,19 @@
 # Cluster description for glaux.py (INI format, read by Python).
 # One file per cluster: machines/<cluster>.cluster
-# Every machines/<cluster>_*.env file shares these settings.
 #
-# Written by `glaux.py setup` from sinfo; check with
+# A machine is <cluster>_<node>_<toolchain>: one [node:<node>] section
+# below plus one [toolchain:<toolchain>] section that lists it in `nodes`.
+# Section names cannot contain '_'.  Check the node numbers with
 # `./glaux.py probe della`.
 #
 # This file holds facts about the cluster and is committed.  Per-user
 # settings (Slurm account, mail_user, run_root, ...) go in user.ini instead:
-# see user.ini.example.  $VARS in [slurm] values are expanded.
+# see user.ini.example.  $VARS in [slurm] values are expanded.  Settings
+# are layered: [slurm] < [node:<node>] < user.ini.
 
 [slurm]
-# Leave a partition empty to use the cluster default.
-cpu_partition =
-gpu_partition = all
-# Extra #SBATCH lines, separated by ';' (e.g. --constraint=intel;--exclusive)
-cpu_extra     = --exclusive
-gpu_extra     = --exclusive;--constraint="nomig&gpu40"
-# GPU jobs always get --gres=gpu:N; 0 leaves out --gpus-per-node=N.
+# Settings shared by every node type; a [node:*] section may override any
+# of them.  Leave a partition empty to use the cluster default.
 gpus_per_node_flag = 0
 # Extra srun flags for every run step.
 srun_cpu_flags =
@@ -24,34 +21,100 @@ srun_gpu_flags = --gpus-per-task=1
 # CPU binding for CPU jobs, exported as SLURM_CPU_BIND (srun's --cpu-bind).
 cpu_bind = ldoms
 # Where to compile:
-#   login -- in the shell running glaux.py (default; e.g. Princeton RC
-#            clusters, whose compute nodes have no compilers)
+#   login -- in the shell running glaux.py (default; Princeton RC compute
+#            nodes have no compilers)
 #   job   -- as Slurm jobs on compute nodes (runs depend on them)
 # Override per invocation with --build-mode.  With "login", -xHost and
-# Kokkos_ARCH_NATIVE target the login node's CPU: name the compute nodes'
-# arch explicitly in the .env files if the two differ.
+# Kokkos_ARCH_NATIVE target the login node's CPU: name each node type's
+# arch explicitly in the toolchains instead.
 build_mode    = login
 build_cpus    = 8          # parallel make jobs (keep modest on login nodes)
 build_time    = 00:45:00   # time limit for build jobs (build_mode = job)
-# Verification jobs (submit --verify): time limit and extra #SBATCH lines,
-# e.g. a test/debug QOS for fast turnaround (separate with ';').
+# Verification jobs (submit --verify): time limit and extra #SBATCH lines.
 verify_time   = 00:15:00
 # Per-step limit within a verification job, so one hung step fails on
 # its own instead of using up the whole job.
 verify_step_time = 00:03:00
 verify_extra  =
 
-# Full-node steps use every core and GPU listed here; check the numbers
-# with `./glaux.py probe <cluster>` on the cluster.
-[cpu]
-cores_per_node = 32        # physical cores per node
-max_nodes      = 4         # largest multi-node CPU run to submit
+# ---- Node types ---------------------------------------------------------
+# partition, extra (#SBATCH lines separated by ';'), cores_per_node (physical
+# cores; full-node steps use all of them), max_nodes (largest multi-node run
+# to submit), gpus_per_node (omit for CPU-only nodes), cpu_node (GPU nodes
+# only: the node type whose partition, extra, cores and max_nodes the CPU
+# jobs use; della rejects CPU-only jobs on GPU nodes).
 
-[gpu]
-# Set gpus_per_node = 0 for a cluster without GPUs.
-gpus_per_node  = 2         # a100:2 on the nomig&gpu40 nodes (gpu_extra)
-cores_per_node = 128       # cores on a GPU node
-max_nodes      = 2         # largest multi-node GPU run to submit
+# AMD Genoa (EPYC 9654, 2 x 96 cores): della-h12n16, della-h14n[1-19],
+# della-h16n[1-18] and della-h17n[5-22].
+[node:genoa]
+partition      = cpu
+extra          = --exclusive;--constraint=genoa
+cores_per_node = 192
+max_nodes      = 4
+
+# 32-core Intel Cascade Lake (2 x 16 cores): della-h17n[2-3] and
+# della-r3c[1-4]n[1-16].  The 'cascade' feature also matches nodes of other
+# shapes (40-core i13n, 96-core h12n big-memory, Sapphire Rapids, ...), and
+# Slurm constraints cannot exclude features, so extra excludes those by name.
+[node:cascade]
+partition      =
+extra          = --exclusive;--constraint=cascade;--exclude=della-h12n[1-18],della-h17n1,della-i13n[1-25]
+cores_per_node = 32
+max_nodes      = 4
+
+# a100:2 nodes (AMD Rome, 2 x 64 cores), without MIG and with 40 GB GPUs.
+[node:a100]
+partition      = all
+extra          = --exclusive;--constraint="nomig&gpu40"
+cores_per_node = 128
+max_nodes      = 2
+gpus_per_node  = 2
+cpu_node       = genoa
+
+# ---- Toolchains ---------------------------------------------------------
+# nodes      node types this toolchain builds and runs for
+# modules    modules to load, after `module purge`
+# env        one NAME=value per line, exported (shell syntax).  {build_dir}
+#            is this machine's build directory.
+# athena, athena_hdf5   configure.py flags (Athena++, without / with HDF5)
+# athenak_cpu, athenak_gpu   CMake flags; @ATHENAK@ is the source directory
+# athenak_cpu_cxx, athenak_gpu_cxx   -DCMAKE_CXX_FLAGS value
+# modules_cpu, env_cpu, modules_gpu, env_gpu   added only for that device
+[toolchain:AOCC-5.0-OpenMPI-4.1.6]
+nodes       = genoa
+modules     = gcc-toolset/14 aocc/5.0.0 openmpi/aocc-5.0.0/4.1.6 hdf5/aocc-5.0.0/openmpi-4.1.6/1.14.4
+env         = OMP_PROC_BIND=close
+              OMP_PLACES=cores
+athena      = --cxx=aocc --cflag=-march=znver4
+athena_hdf5 = -hdf5 --hdf5_path=${HDF5DIR:-} --lib_path=${HDF5DIR:-}/lib64
+athenak_cpu = -DCMAKE_CXX_COMPILER=mpicxx -DAthena_ENABLE_MPI=ON -DKokkos_ARCH_ZEN4=ON
+
+[toolchain:Intel-OneAPI-IntelMPI]
+nodes       = cascade
+modules     = intel-oneapi/2024.2 intel-mpi/oneapi/2021.13 hdf5/oneapi-2024.2/intel-mpi/1.14.4
+env         = OMP_PROC_BIND=close
+              OMP_PLACES=cores
+athena      = --cxx=icpx --mpiccmd=mpiicpx --cflag=-xCASCADELAKE
+athena_hdf5 = -hdf5 --hdf5_path=${HDF5DIR:-} --lib_path=${HDF5DIR:-}/lib64
+athenak_cpu = -DCMAKE_CXX_COMPILER=mpiicpx -DAthena_ENABLE_MPI=ON -DKokkos_ARCH_SKX=ON
+
+# No HDF5 module for NVHPC: build it with scripts/build_hdf5.sh.
+# CPU runs use the Genoa nodes (the cpu_node of a100); Zen2 code runs there.
+[toolchain:NVHPC-CUDA-OpenMPI-4.1.8]
+nodes           = a100
+modules         = nvhpc/25.5
+env             = OMP_PROC_BIND=close
+                  OMP_PLACES=cores
+modules_cpu     = openmpi/nvhpc-25.5/4.1.8
+env_cpu         = HDF5DIR={build_dir}/hdf5
+                  LD_LIBRARY_PATH=$HDF5DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+athena          = --cxx=nvc++
+athena_hdf5     = -hdf5 --hdf5_path=$HDF5DIR
+athenak_cpu     = -DCMAKE_CXX_COMPILER=mpicxx -DAthena_ENABLE_MPI=ON -DKokkos_ARCH_ZEN2=ON
+modules_gpu     = openmpi/cuda-12.9/nvhpc-25.5/4.1.8
+env_gpu         = NVCC_WRAPPER_DEFAULT_COMPILER=/opt/rh/gcc-toolset-14/root/usr/bin/g++
+athenak_gpu     = -DCMAKE_CXX_COMPILER=@ATHENAK@/kokkos/bin/nvcc_wrapper -DAthena_ENABLE_MPI=ON -DKokkos_ENABLE_CUDA=ON -DKokkos_ARCH_AMPERE80=ON
+athenak_gpu_cxx = -Xcudafe --diag_suppress=20012 -Xcudafe --diag_suppress=20178
 
 [paths]
 # Where builds and run directories go (default: inside this repo).  Point
