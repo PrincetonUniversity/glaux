@@ -18,6 +18,8 @@ gpu_extra     = --exclusive
 # Extra srun flags for every run step.
 srun_cpu_flags =
 srun_gpu_flags = --gpus-per-task=1
+# GPU jobs get --gres=gpu:N and --gpus-per-node=N; set 0 to drop the latter.
+# gpus_per_node_flag = 1
 # CPU binding for CPU jobs, exported as SLURM_CPU_BIND (srun's --cpu-bind).
 cpu_bind = ldoms
 # Where to compile:

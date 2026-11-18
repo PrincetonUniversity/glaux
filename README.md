@@ -410,7 +410,8 @@ fi
 
 With one such file per cluster, a bare `./glaux.py submit` builds and runs
 Athena++ (CPU) and AthenaK (CPU and GPU) without asking which toolchain.
-GPU jobs request GPUs with both `--gres=gpu:N` and `--gpus-per-node=N`.
+GPU jobs request GPUs with both `--gres=gpu:N` and `--gpus-per-node=N`;
+set `gpus_per_node_flag = 0` in the `.cluster` file to drop the latter (della does).
 
 ## Profiling
 

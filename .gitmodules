@@ -6,3 +6,6 @@
 	path = codes/athenak
 	url = https://github.com/IAS-Astrophysics/athenak
 	branch = main
+[submodule "codes/hdf5"]
+	path = codes/hdf5
+	url = https://github.com/HDFGroup/hdf5

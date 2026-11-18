@@ -292,9 +292,12 @@ def sbatch_header(cluster, job_name, nodes, ntasks_per_node, cpus_per_task,
              "#SBATCH --output=%s" % output,
              "#SBATCH --export=ALL"]
     if gpus_per_node:
-        # Both spellings: sites differ in which one they honour.
+        # Both spellings by default: sites differ in which one they honour.
+        # gpus_per_node_flag = 0 in the .cluster file leaves out the latter.
         lines.append("#SBATCH --gres=gpu:%d" % gpus_per_node)
-        lines.append("#SBATCH --gpus-per-node=%d" % gpus_per_node)
+        if cluster.get("gpus_per_node_flag", "1").lower() not in (
+                "0", "false", "no", "off"):
+            lines.append("#SBATCH --gpus-per-node=%d" % gpus_per_node)
     if cluster.get("account"):
         lines.append("#SBATCH --account=%s" % cluster.get("account"))
     if part:
