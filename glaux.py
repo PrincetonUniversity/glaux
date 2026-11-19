@@ -406,6 +406,10 @@ def sbatch_header(cluster, job_name, nodes, ntasks_per_node, cpus_per_task,
     return "\n".join(lines) + "\n"
 
 
+class SubmitError(Exception):
+    """sbatch refused a job script (its own message is already on stderr)."""
+
+
 def sbatch(script, dependency=None, dry_run=False, when="afterok"):
     cmd = ["sbatch", "--parsable"]
     if dependency:
@@ -414,7 +418,10 @@ def sbatch(script, dependency=None, dry_run=False, when="afterok"):
     if dry_run:
         print("    [dry-run] " + " ".join(cmd))
         return "DRYRUN"
-    out = subprocess.check_output(cmd, universal_newlines=True)
+    try:
+        out = subprocess.check_output(cmd, universal_newlines=True)
+    except subprocess.CalledProcessError:
+        raise SubmitError("sbatch rejected %s" % script)
     return out.strip().split(";")[0]
 
 
@@ -961,6 +968,40 @@ def latest_jobid(run_dir):
     return str(max(ids)) if ids else ""
 
 
+def bench_runs(machine, name):
+    """Run directories of benchmark `name` on `machine` (matching its debug
+    setting), newest first."""
+    base = os.path.join(machine.cluster.run_root, machine.name, name)
+    if not os.path.isdir(base):
+        return []
+    return [os.path.join(base, d) for d in sorted(os.listdir(base),
+                                                  reverse=True)
+            if d.endswith(DEBUG_SUFFIX) == bool(machine.debug)
+            and os.path.exists(os.path.join(base, d, "bench.json"))]
+
+
+def run_state(run_dir):
+    """'active' if a job of the run is queued or running, 'complete' if every
+    step finished with rc=0, else 'incomplete' (unfinished or failed)."""
+    ids = set()
+    try:
+        with open(os.path.join(run_dir, "submitted_jobid")) as f:
+            ids.add(f.read().strip())
+    except OSError:
+        pass
+    ids.add(latest_jobid(run_dir))
+    if any(j and job_active(j) for j in ids):
+        return "active"
+    try:
+        with open(os.path.join(run_dir, "bench.json")) as f:
+            steps = json.load(f)["steps"]
+    except (OSError, ValueError, KeyError):
+        return "incomplete"
+    if all(parse_step(run_dir, s).get("rc") == 0 for s in steps):
+        return "complete"
+    return "incomplete"
+
+
 def collect_rows(run_root, cluster=None, machine=None):
     rows = []
     for meta_file in sorted(glob.glob(os.path.join(run_root, "*", "*", "*",
@@ -1346,6 +1387,8 @@ def cmd_clean(args):
 
 
 def cmd_submit(args):
+    if getattr(args, "missing", False) and args.verify:
+        sys.exit("--missing applies to benchmarks, not --verify")
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     failed = False
     for m in selected_machines(args):
@@ -1353,6 +1396,13 @@ def cmd_submit(args):
         submitted = {}
         ready = []                      # (benchmark, build job id or None)
         for b in select(m, args):
+            if getattr(args, "missing", False):
+                done = [(run_state(d), d) for d in bench_runs(m, b["name"])]
+                done = [x for x in done if x[0] != "incomplete"]
+                if done:
+                    print("  %-26s skipped: run %s %s" % (
+                        b["name"], os.path.basename(done[0][1]), done[0][0]))
+                    continue
             dep = None if args.no_build else ensure_build(
                 m, b["code"], b["build"], args, submitted)
             if dep == BUILD_FAILED:
@@ -1383,35 +1433,57 @@ def cmd_submit(args):
                 b["desc"], profiler=args.profiler, profiled=profiled)
             shape = (b["device"],) + job_shape(m, entries, b["device"])
             jobs.append((shape, time, (b, dep, script, run_dir)))
-        submit_arrays(m, jobs, args, stamp)
+        failed |= submit_arrays(m, jobs, args, stamp)
     if failed:
         sys.exit(1)
+
+
+def record_jobid(run_dir, jobid, dry_run):
+    """Note the job id in the run directory, so `submit --missing` can tell
+    that a job still waiting in the queue is active."""
+    if dry_run:
+        return
+    with open(os.path.join(run_dir, "submitted_jobid"), "w") as f:
+        f.write("%s\n" % jobid)
 
 
 def submit_arrays(machine, jobs, args, stamp):
     """Submit benchmark jobs, those asking for the same resources as one job
     array (see array_groups).  An array waits on every build its tasks
-    need; a job alone in its group is submitted as it is."""
+    need; a job alone in its group is submitted as it is.  A job sbatch
+    rejects is reported and the others are still submitted; returns True
+    if any was rejected."""
     arrays_dir = os.path.join(machine.cluster.run_root, machine.name, "arrays",
                               stamp)
+    rejected = False
     for i, (shape, time, group) in enumerate(array_groups(jobs)):
         deps = sorted({dep for _, dep, _, _ in group if dep}) or None
-        if len(group) == 1:
-            b, _, script, run_dir = group[0]
+        names = ", ".join(b["name"] for b, _, _, _ in group)
+        try:
+            if len(group) == 1:
+                b, _, script, run_dir = group[0]
+                jobid = sbatch(script, deps, args.dry_run)
+                record_jobid(run_dir, jobid, args.dry_run)
+                print("  %-26s job %-10s %s" % (b["name"], jobid, run_dir))
+                continue
+            device, nodes = shape[:2]
+            name = "bench-%s-%dn" % (device, nodes)
+            os.makedirs(arrays_dir, exist_ok=True)
+            script = write_array(
+                machine, [s for _, _, s, _ in group],
+                os.path.join(arrays_dir, "%s-%d.sh" % (name, i)),
+                name, device, time, shape[1:])
             jobid = sbatch(script, deps, args.dry_run)
-            print("  %-26s job %-10s %s" % (b["name"], jobid, run_dir))
+        except SubmitError as e:
+            rejected = True
+            print("  NOT SUBMITTED (%s): %s" % (e, names), file=sys.stderr)
             continue
-        device, nodes = shape[:2]
-        name = "bench-%s-%dn" % (device, nodes)
-        os.makedirs(arrays_dir, exist_ok=True)
-        script = write_array(machine, [s for _, _, s, _ in group],
-                             os.path.join(arrays_dir, "%s-%d.sh" % (name, i)),
-                             name, device, time, shape[1:])
-        jobid = sbatch(script, deps, args.dry_run)
         print("  array %s: %d jobs, %s, %s" % (jobid, len(group), time, script))
         for task, (b, _, _, run_dir) in enumerate(group):
+            record_jobid(run_dir, "%s_%d" % (jobid, task), args.dry_run)
             print("  %-26s job %-10s %s" % (b["name"], "%s_%d" % (jobid, task),
                                             run_dir))
+    return rejected
 
 
 def submit_verify(machine, ready, args, stamp):
@@ -1644,6 +1716,10 @@ def main():
                     help="quick check: one small job per device that runs "
                          "each executable and input file for 1 cycle "
                          "(benchmarks.checks)")
+    sp.add_argument("--missing", action="store_true",
+                    help="skip benchmarks that already have a complete run "
+                         "(every step rc=0) or one still queued/running; "
+                         "submit the rest (never run, unfinished, failed)")
     sp.add_argument("--no-report", action="store_true",
                     help="with --verify, do not queue the job that runs "
                          "`collect --verify` afterwards")
@@ -1667,7 +1743,10 @@ def main():
 
     args = p.parse_args()
     ui.set_mode(args.ui_mode)
-    args.func(args)
+    try:
+        args.func(args)
+    except SubmitError as e:
+        sys.exit("error: %s" % e)
 
 
 if __name__ == "__main__":

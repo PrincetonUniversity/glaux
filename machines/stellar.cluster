@@ -55,10 +55,13 @@ cores_per_node = 96
 max_nodes      = 4
 
 # 2 x A100 + 2 x AMD EPYC Rome (128 cores/node); cores_per_node is the
-# number of cores Slurm will let you have.
+# number of cores Slurm will let you have.  No --exclusive: Slurm rejects
+# 2-node --exclusive jobs here ("Requested node configuration is not
+# available"; checked with sbatch --test-only), and every job asks for all
+# of a node's 2 GPUs anyway.
 [node:a100]
 partition      =
-extra          = --exclusive
+extra          =
 cores_per_node = 32
 max_nodes      = 2
 gpus_per_node  = 2
