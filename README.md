@@ -285,9 +285,9 @@ for that. To delete builds instead, `./glaux.py clean`:
 ```bash
 ./glaux.py clean della_GCC-13_OpenMPI --dry-run     # list what would go, with sizes
 ./glaux.py clean della_GCC-13_OpenMPI               # remove all of its builds (asks first)
-./glaux.py clean stellar_NVHPC_OpenMPI --device gpu     # only the GPU builds
-./glaux.py clean stellar_NVHPC_OpenMPI --bench 'athenak-gpu-*'
-./glaux.py clean stellar_NVHPC_OpenMPI --orphans -y     # also builds of renamed or deleted env files
+./glaux.py clean stellar_a100_NVHPC-OpenMPI --device gpu     # only the GPU builds
+./glaux.py clean stellar_a100_NVHPC-OpenMPI --bench 'athenak-gpu-*'
+./glaux.py clean stellar_a100_NVHPC-OpenMPI --orphans -y     # also builds of renamed or deleted machines
 ```
 
 It removes only `builds/<machine>/<code>-<variant>/` directories, never run

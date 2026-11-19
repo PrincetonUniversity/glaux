@@ -843,9 +843,9 @@ def row(machine, run, step, zcps):
 
 
 class TestOneEnvFileForCpuAndGpu(unittest.TestCase):
-    """stellar's single env file: GLAUX_GPU_ENABLED picks CPU or GPU."""
+    """stellar's one toolchain for CPU and GPU: modules_cpu and modules_gpu."""
 
-    MACHINE = "stellar_NVHPC_OpenMPI"
+    MACHINE = "stellar_a100_NVHPC-OpenMPI"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -877,8 +877,6 @@ class TestOneEnvFileForCpuAndGpu(unittest.TestCase):
         self.assertTrue(m.vars["ATHENAK_CPU_CMAKE_FLAGS"])
         self.assertEqual(m.vars["ATHENAK_GPU_CMAKE_FLAGS"], "")
         self.assertTrue(m.gpu_vars["ATHENAK_GPU_CMAKE_FLAGS"])
-        self.assertEqual(m.gpu_vars["ATHENA_CONFIGURE_FLAGS"], "")
-        self.assertEqual(m.gpu_vars["ATHENAK_CPU_CMAKE_FLAGS"], "")
 
     def test_can_build_per_device(self):
         m = self.machine
@@ -950,8 +948,12 @@ class TestOneEnvFileForCpuAndGpu(unittest.TestCase):
         out = self.dry_run()
         cpu = self.text("runs/%s/athena-mhd-node/*/job.sh" % self.MACHINE)
         gpu = self.text("runs/%s/athenak-gpu-node/*/job.sh" % self.MACHINE)
-        self.assertIn("export GLAUX_GPU_ENABLED=0\nsource ", cpu)
-        self.assertIn("export GLAUX_GPU_ENABLED=1\nsource ", gpu)
+        self.assertIn("export GLAUX_GPU_ENABLED=0\nmodule purge\n"
+                      "module load nvhpc/22.5\n", cpu)
+        self.assertIn("export GLAUX_GPU_ENABLED=1\nmodule purge\n"
+                      "module load nvhpc/24.5\n", gpu)
+        self.assertNotIn("nvhpc/24.5", cpu)
+        self.assertNotIn("nvhpc/22.5", gpu)
         for h in ("#SBATCH --gres=gpu:2\n", "#SBATCH --gpus-per-node=2\n"):
             self.assertIn(h, gpu)
             self.assertNotIn(h, cpu)
@@ -1013,7 +1015,7 @@ class TestBuildScripts(unittest.TestCase):
 class TestClean(unittest.TestCase):
     """`clean` against a fake build_root in a tempdir."""
 
-    MACHINE = "stellar_NVHPC_OpenMPI"
+    MACHINE = "stellar_a100_NVHPC-OpenMPI"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

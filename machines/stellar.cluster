@@ -1,21 +1,19 @@
 # Cluster description for glaux.py (INI format, read by Python).
 # One file per cluster: machines/<cluster>.cluster
-# Every machines/<cluster>_*.env file shares these settings.
 #
-# Written by `glaux.py setup` from sinfo; check with
+# A machine is <cluster>_<node>_<toolchain>: one [node:<node>] section
+# below plus one [toolchain:<toolchain>] section that lists it in `nodes`.
+# Section names cannot contain '_'.  Check the node numbers with
 # `./glaux.py probe stellar`.
 #
 # This file holds facts about the cluster and is committed.  Per-user
 # settings (Slurm account, mail_user, run_root, ...) go in user.ini instead:
-# see user.ini.example.  $VARS in [slurm] values are expanded.
+# see user.ini.example.  $VARS in [slurm] values are expanded.  Settings
+# are layered: [slurm] < [node:<node>] < user.ini.
 
 [slurm]
-# Leave a partition empty to use the cluster default.
-cpu_partition =
-gpu_partition =
-# Extra #SBATCH lines, separated by ';' (e.g. --constraint=intel;--exclusive)
-cpu_extra     = --exclusive;--constraint=cascade
-gpu_extra     = --exclusive
+# Settings shared by every node type; a [node:*] section may override any
+# of them.  Leave a partition empty to use the cluster default.
 # Extra srun flags for every run step.
 srun_cpu_flags =
 srun_gpu_flags = --gpus-per-task=1
@@ -26,12 +24,11 @@ cpu_bind = ldoms
 #            clusters, whose compute nodes have no compilers)
 #   job   -- as Slurm jobs on compute nodes (runs depend on them)
 # Override per invocation with --build-mode.  With "login", -xHost and
-# Kokkos_ARCH_NATIVE target the login node's CPU: name the compute nodes'
-# arch explicitly in the .env files if the two differ.
+# Kokkos_ARCH_NATIVE target the login node's CPU: name each node type's
+# arch explicitly in the toolchains instead.
 build_mode    = login
 # The AthenaK GPU build has to happen on the login node stellar-vis1, so run
-# `glaux.py build`/`submit` from there.  (To build per device somewhere else,
-# see build_mode_cpu/build_mode_gpu in TEMPLATE.cluster.)
+# `glaux.py build`/`submit` from there.
 build_cpus    = 8          # parallel make jobs (keep modest on login nodes)
 build_time    = 00:45:00   # time limit for build jobs (build_mode = job)
 # Verification jobs (submit --verify): time limit and extra #SBATCH lines,
@@ -42,18 +39,134 @@ verify_time   = 00:15:00
 verify_step_time = 00:03:00
 verify_extra  =
 
-# Full-node steps use every core and GPU listed here; check the numbers
-# with `./glaux.py probe <cluster>` on the cluster.
-[cpu]
-cores_per_node = 96        # physical cores per node
-max_nodes      = 4         # largest multi-node CPU run to submit
+# ---- Node types ---------------------------------------------------------
+# partition, extra (#SBATCH lines separated by ';'), cores_per_node (physical
+# cores; full-node steps use all of them), max_nodes (largest multi-node run
+# to submit), gpus_per_node (omit for CPU-only nodes), cpu_node (GPU nodes
+# only: the node type whose partition, extra, cores and max_nodes the CPU
+# jobs use).
 
-[gpu]
-# Set gpus_per_node = 0 for a cluster without GPUs.
+# Intel Cascade Lake, 96 cores/node.  The login/vis nodes are Cascade Lake
+# too, so building there matches the compute nodes.
+[node:cascade]
+partition      =
+extra          = --exclusive;--constraint=cascade
+cores_per_node = 96
+max_nodes      = 4
+
+# 2 x A100 + 2 x AMD EPYC Rome (128 cores/node); cores_per_node is the
+# number of cores Slurm will let you have.
+[node:a100]
+partition      =
+extra          = --exclusive
+cores_per_node = 32
+max_nodes      = 2
 gpus_per_node  = 2
-# This is based on the number of cores Slurm will let you have
-cores_per_node = 32        # cores on a GPU node
-max_nodes      = 2         # largest multi-node GPU run to submit
+cpu_node       = cascade
+
+# ---- Toolchains ---------------------------------------------------------
+# nodes      node types this toolchain builds and runs for
+# modules    modules to load, after `module purge`
+# env        one NAME=value per line, exported (shell syntax).  {build_dir}
+#            is this machine's build directory.
+# athena, athena_hdf5   configure.py flags (Athena++, without / with HDF5)
+# athenak_cpu, athenak_gpu   CMake flags; @ATHENAK@ is the source directory
+# athenak_cpu_cxx, athenak_gpu_cxx   -DCMAKE_CXX_FLAGS value
+# modules_cpu, env_cpu, modules_gpu, env_gpu   added only for that device
+#
+# All but NVHPC-OpenMPI target the Cascade Lake nodes and are CPU only.  The Intel-Classic toolchains build Athena++ only.
+# Each HDF5 module is built with the compiler and MPI of its toolchain.
+# Check one with ./glaux.py submit <machine> --verify.
+
+# HDF5 was built with the system gcc 8.5, which is too old for AthenaK's
+# C++17, so compile with gcc-toolset-13.  Intel MPI's mpicxx wraps g++.
+[toolchain:GCC-IntelMPI]
+nodes       = cascade
+modules     = gcc-toolset/13 intel-mpi/gcc/2021.13 hdf5/gcc/intel-mpi/1.14.4
+env         = OMP_PROC_BIND=close
+              OMP_PLACES=cores
+athena      = --cxx=g++ --cflag=-march=cascadelake
+athena_hdf5 = -hdf5 --hdf5_path=${HDF5DIR:-} --lib_path=${HDF5DIR:-}/lib64
+athenak_cpu = -DCMAKE_CXX_COMPILER=mpicxx -DAthena_ENABLE_MPI=ON -DKokkos_ARCH_SKX=ON
+
+[toolchain:GCC-OpenMPI-4.1.6]
+nodes       = cascade
+modules     = gcc-toolset/13 openmpi/gcc/4.1.6 hdf5/gcc/openmpi-4.1.6/1.14.4
+env         = OMP_PROC_BIND=close
+              OMP_PLACES=cores
+athena      = --cxx=g++ --cflag=-march=cascadelake
+athena_hdf5 = -hdf5 --hdf5_path=${HDF5DIR:-} --lib_path=${HDF5DIR:-}/lib64
+athenak_cpu = -DCMAKE_CXX_COMPILER=mpicxx -DAthena_ENABLE_MPI=ON -DKokkos_ARCH_SKX=ON
+
+# Athena++ only: Kokkos does not support the classic Intel compiler (icpc),
+# so there is no athenak_cpu and AthenaK is skipped.  -xCORE-AVX512 instead of
+# -xCASCADELAKE: icpc 2021.1 rejects the latter for vector functions
+# (error #13400).
+[toolchain:Intel-Classic-IntelMPI]
+nodes       = cascade
+modules     = intel/2021.1.2 intel-mpi/intel/2021.1.1 hdf5/intel-2021.1/intel-mpi/1.10.6
+env         = OMP_PROC_BIND=close
+              OMP_PLACES=cores
+athena      = --cxx=icpc --mpiccmd=mpiicpc --cflag=-xCORE-AVX512
+athena_hdf5 = -hdf5 --hdf5_path=${HDF5DIR:-} --lib_path=${HDF5DIR:-}/lib64
+
+# Athena++ only, as for Intel-Classic-IntelMPI.
+[toolchain:Intel-Classic-OpenMPI-4.1.0]
+nodes       = cascade
+modules     = intel/2021.1.2 openmpi/intel-2021.1/4.1.0 hdf5/intel-2021.1/openmpi-4.1.0/1.10.6
+env         = OMP_PROC_BIND=close
+              OMP_PLACES=cores
+athena      = --cxx=icpc --cflag=-xCORE-AVX512
+athena_hdf5 = -hdf5 --hdf5_path=${HDF5DIR:-} --lib_path=${HDF5DIR:-}/lib64
+
+# Intel MPI's mpicxx wraps g++; mpiicpx is the wrapper that uses icpx.
+[toolchain:Intel-OneAPI-IntelMPI]
+nodes       = cascade
+modules     = intel-tbb/2021.13 intel-rt/2024.2 intel/2024.2 intel-oneapi/2024.2 intel-mpi/oneapi/2021.13 hdf5/oneapi-2024.2/intel-mpi/1.14.4
+env         = OMP_PROC_BIND=close
+              OMP_PLACES=cores
+athena      = --cxx=icpx --mpiccmd=mpiicpx --cflag=-xCASCADELAKE
+athena_hdf5 = -hdf5 --hdf5_path=${HDF5DIR:-} --lib_path=${HDF5DIR:-}/lib64
+athenak_cpu = -DCMAKE_CXX_COMPILER=mpiicpx -DAthena_ENABLE_MPI=ON -DKokkos_ARCH_SKX=ON
+
+[toolchain:Intel-OneAPI-OpenMPI-4.1.6]
+nodes       = cascade
+modules     = intel-tbb/2021.13 intel-rt/2024.2 intel/2024.2 intel-oneapi/2024.2 openmpi/oneapi-2024.2/4.1.6 hdf5/oneapi-2024.2/openmpi-4.1.6/1.14.4
+env         = OMP_PROC_BIND=close
+              OMP_PLACES=cores
+athena      = --cxx=icpx --cflag=-xCASCADELAKE
+athena_hdf5 = -hdf5 --hdf5_path=${HDF5DIR:-} --lib_path=${HDF5DIR:-}/lib64
+athenak_cpu = -DCMAKE_CXX_COMPILER=mpicxx -DAthena_ENABLE_MPI=ON -DKokkos_ARCH_SKX=ON
+
+# NVHPC 22.5 + OpenMPI 4.1.3 (with HDF5) for CPU, NVHPC 24.5 + CUDA-aware
+# OpenMPI 4.1.6 for GPU.  They need different modules: the CUDA-aware OpenMPI
+# is installed only on the GPU nodes (/usr/local is node-local), so a CPU
+# binary linked against it fails to load on the CPU nodes (libmpi_cxx.so.40),
+# and the CPU OpenMPI has no CUDA.  CPU runs use the Cascade Lake nodes (the
+# cpu_node of a100).  The GPU build works only on stellar-vis1.
+[toolchain:NVHPC-OpenMPI]
+nodes           = a100
+env             = OMP_PROC_BIND=close
+                  OMP_PLACES=cores
+# CPU: the login/vis nodes are Cascade Lake too, so nvc++'s default host
+# target fits.  mpicxx wraps nvc++; SKX = Skylake-X/Cascade Lake.
+modules_cpu     = nvhpc/22.5 openmpi/nvhpc-22.5/4.1.3 hdf5/nvhpc-22.5/openmpi-4.1.3/1.10.6
+athena          = --cxx=nvc++ -mpi
+athena_hdf5     = -hdf5 --lib_path $HDF5_ROOT/lib64
+athenak_cpu     = -DCMAKE_CXX_COMPILER=mpicxx -DAthena_ENABLE_MPI=ON -DKokkos_ARCH_SKX=ON
+# GPU (AthenaK only): AMPERE80 = A100, ZEN2 = EPYC Rome host.  AthenaK hands
+# device buffers to MPI, so the CUDA-aware OpenMPI is required.
+# NVCC_WRAPPER_DEFAULT_COMPILER is nvcc's host compiler.  Not mpicxx: that
+# wraps nvc++, whose front end stalls on bvals_part.cpp under nvcc.  AthenaK
+# links MPI via find_package(MPI), so plain g++ is enough -- but not the
+# system g++ 8.5, which lacks -march=znver2; gcc-toolset-13 is in /opt/rh.
+# The cxx flags silence nvcc warnings #20012 (__host__/__device__ ignored on
+# defaulted functions) and #20178 (implicit capture of 'this' in extended
+# lambdas).
+modules_gpu     = nvhpc/24.5 openmpi/cuda-12.4/nvhpc-24.5/4.1.6
+env_gpu         = NVCC_WRAPPER_DEFAULT_COMPILER=/opt/rh/gcc-toolset-13/root/usr/bin/g++
+athenak_gpu     = -DCMAKE_CXX_COMPILER=@ATHENAK@/kokkos/bin/nvcc_wrapper -DAthena_ENABLE_MPI=ON -DKokkos_ENABLE_CUDA=ON -DKokkos_ARCH_AMPERE80=ON -DKokkos_ARCH_ZEN2=ON
+athenak_gpu_cxx = -Xcudafe --diag_suppress=20012 -Xcudafe --diag_suppress=20178
 
 [paths]
 # Where builds and run directories go (default: inside this repo).  Point
