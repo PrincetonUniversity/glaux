@@ -48,24 +48,27 @@ steps 1–3 below and asks before each change:
 - **user.ini.** It creates one from `user.ini.example`, offering your
   Slurm account from `sacctmgr`, and opens it in an editor you pick.
 - **Cluster.** It guesses the cluster from Slurm or the hostname and
-  writes `machines/<cluster>.cluster` with the node sizes from `sinfo`.
-- **Toolchain.** You pick an MPI module from `module avail`, and it
-  writes `machines/<cluster>_<Compiler>_<MPI>-<version>.env` (e.g.
-  `della_GCC_OpenMPI-4.1.6`) with the matching compiler, HDF5 and, on GPU
-  clusters, CUDA modules. On GPU clusters the default is the CUDA-aware
-  Open MPI built with NVHPC that has the newest CUDA.
+  writes `machines/<cluster>.cluster` with the node types (`cpu`, and `gpu`
+  if `sinfo` shows GPUs) and their sizes from `sinfo`.
+- **Toolchain.** You pick an MPI module from `module avail`, and it adds a
+  `[toolchain:<Compiler>-<MPI>-<version>]` section (e.g.
+  `[toolchain:GCC-OpenMPI-4.1.6]`) to the cluster file, with the matching
+  compiler, HDF5 and, on GPU clusters, CUDA modules. The machine is
+  `<cluster>_<node>_<toolchain>`: `cpu` for CPU toolchains, `gpu` for CUDA
+  ones. On GPU clusters the default is the CUDA-aware Open MPI built with
+  NVHPC that has the newest CUDA.
 - **Check.** It runs `probe` and `list`, and offers to start
   `submit --verify`.
 
 It never overwrites a file, and running it again shows what is already
 set up. `--dry-run` prints what it would write. `--rebuild` makes the final
 `submit --verify` recompile every executable even if a build exists (e.g.
-after you edit a toolchain's `.env`). `--debug` makes it use debug builds (see `submit --debug`). Off the cluster, use it
+after you edit a toolchain). `--debug` makes it use debug builds (see `submit --debug`). Off the cluster, use it
 with `--cluster` and `--module-avail FILE`, where FILE is saved output of
 `module -t avail 2>&1`; add `--module-show DIR` with saved
 `module show <compiler> 2>&1` output as `DIR/show-<module with / as ->.txt`.
-Modules a compiler module loads itself are loaded explicitly in the env
-file; where `module show` wasn't available, a comment says so. The written
+Modules a compiler module loads itself are loaded explicitly in the
+toolchain; where `module show` wasn't available, a comment says so. The written
 files are a starting point: `--verify` shows whether the module names and
 flags work.
 
@@ -75,35 +78,35 @@ By hand:
 git clone --recursive git@github.com:PrincetonUniversity/glaux.git glaux && cd glaux
 # (an existing clone without the codes: git submodule update --init --recursive)
 
-# 1. Your settings (once), then the cluster and at least one toolchain
+# 1. Your settings (once), then the cluster: node types and a toolchain
 cp user.ini.example user.ini                                 # edit: account, mail_user
-cp machines/TEMPLATE.cluster machines/della.cluster          # edit: cores, GPUs
-cp machines/TEMPLATE.env     machines/della_GCC-13_OpenMPI.env  # edit: modules, flags
+cp machines/TEMPLATE.cluster machines/della.cluster   # edit: node types, toolchains
 
 # 2. Check the node sizes against Slurm, then what will run (add -v for
 #    every srun command line)
 ./glaux.py probe della
-./glaux.py list della_GCC-13_OpenMPI
+./glaux.py list della_genoa_GCC-13-OpenMPI
 
 # 3. Quick check: build, then run every executable on a tiny mesh for
 #    exactly 1 cycle (one short, small job per device), and report PASS/FAIL.
 #    With build_mode = login (the default) every executable is compiled
 #    here first, which takes a while.
-./glaux.py submit della_GCC-13_OpenMPI --verify   # also queues a job that
+./glaux.py submit della_genoa_GCC-13-OpenMPI --verify   # also queues a job that
 #    runs `collect --verify` once the checks end; read runs/.../report.out
 ./glaux.py collect --verify                        # or run it yourself
 
 # 4. Build (on this login node) any missing executables, then submit the runs
-./glaux.py submit della_GCC-13_OpenMPI
-./glaux.py submit della_GCC-13_OpenMPI --bench 'athenak-gpu-*'   # or a subset
+./glaux.py submit della_genoa_GCC-13-OpenMPI
+./glaux.py submit della_genoa_GCC-13-OpenMPI --bench 'athenak-gpu-*'   # or a subset
 
 # 5. When jobs finish
 ./glaux.py collect                 # prints tables, writes results/della.csv
                                    # (skips unfinished steps; --all keeps them)
 ```
 
-To compare toolchains, add more `della_*.env` files and pass them all to
-`submit`. With no machine named, every `machines/*.env` is used.
+To compare toolchains, add more `[toolchain:*]` sections and pass the machines
+to `submit`. With no machine named, `submit` offers those of the inferred
+cluster.
 
 Useful options:
 
@@ -134,10 +137,8 @@ glaux/
 │   ├── athena/              # submodule, tracks main
 │   └── athenak/             # submodule, tracks main (contains kokkos submodule)
 ├── machines/
-│   ├── <cluster>.cluster                # partitions, cores & GPUs per node
-│   ├── <cluster>_<Compiler>_<MPI>.env   # one toolchain: module loads + build flags
-│   ├── TEMPLATE.cluster
-│   └── TEMPLATE.env                     # documents every variable
+│   ├── <cluster>.cluster   # node types (partitions, cores, GPUs) and toolchains (modules, flags)
+│   └── TEMPLATE.cluster    # documents every setting
 ├── inputs/
 │   ├── athena/              # Athena++ input files (no outputs, sizes set by glaux.py)
 │   └── athenak/             # AthenaK input files
@@ -163,10 +164,10 @@ runs/<machine>/<benchmark>/<YYYYmmdd-HHMMSS>/{job.sh, bench.json, build_info.*.t
 runs/<machine>/arrays/<YYYYmmdd-HHMMSS>/bench-<device>-<nodes>n-<i>.sh   (job arrays)
 ```
 
-`<machine>` is the env file's name without `.env`, e.g.
-`stellarai_Intel-OneAPI_IntelMPI`. The cluster name is the part before the
-first `_`, so it cannot contain `_` itself, and `machines/<cluster>.cluster`
-must exist for every env file.
+`<machine>` is `<cluster>_<node>_<toolchain>`, e.g.
+`tiger_spr_Intel-OneAPI-IntelMPI`, from the `[node:<node>]` and
+`[toolchain:<toolchain>]` sections of `machines/<cluster>.cluster`. None of the
+three can contain `_`.
 
 ## Python and optional packages
 
@@ -273,18 +274,18 @@ has to happen on the login node `stellar-vis1`, so run `build` and `submit`
 from there.
 
 With `login`, `-xHost` and `Kokkos_ARCH_NATIVE` target the login node's CPU.
-If the compute nodes differ, name their arch in the env file, e.g.
+If the compute nodes differ, name their arch in the toolchain, e.g.
 `--cflag=-xSAPPHIRERAPIDS` or `-DKokkos_ARCH_SPR=ON`. The GPU arch is always
 explicit (`-DKokkos_ARCH_HOPPER90=ON`, etc.), so login-node GPU builds are fine.
 
 ### Cleaning up builds
 
-A build is not redone when its env file changes, so use `submit --rebuild`
+A build is not redone when its toolchain changes, so use `submit --rebuild`
 for that. To delete builds instead, `./glaux.py clean`:
 
 ```bash
-./glaux.py clean della_GCC-13_OpenMPI --dry-run     # list what would go, with sizes
-./glaux.py clean della_GCC-13_OpenMPI               # remove all of its builds (asks first)
+./glaux.py clean della_genoa_GCC-13-OpenMPI --dry-run     # list what would go, with sizes
+./glaux.py clean della_genoa_GCC-13-OpenMPI               # remove all of its builds (asks first)
 ./glaux.py clean stellar_a100_NVHPC-OpenMPI --device gpu     # only the GPU builds
 ./glaux.py clean stellar_a100_NVHPC-OpenMPI --bench 'athenak-gpu-*'
 ./glaux.py clean stellar_a100_NVHPC-OpenMPI --orphans -y     # also builds of renamed or deleted machines
@@ -335,9 +336,9 @@ unless everything passed. Plain `collect` ignores verification runs.
 ## Machine files
 
 **`machines/<cluster>.cluster`** (INI, committed) holds the Slurm and
-hardware settings shared by every toolchain on that cluster: partitions, extra
-`#SBATCH` lines, `srun` binding flags, cores and GPUs per node, and the largest
-multi-node run to submit. See `TEMPLATE.cluster`. It holds nothing personal.
+hardware settings of that cluster (partitions, extra `#SBATCH` lines, `srun`
+binding flags, cores and GPUs per node, and the largest multi-node run to
+submit) and its toolchains. See `TEMPLATE.cluster`. It holds nothing personal.
 
 Every full-node step uses all of `cores_per_node` (one rank per core) or
 `gpus_per_node` (one rank per GPU), so these must be right: on a 112-core
@@ -346,9 +347,9 @@ sweep 112×1, 56×2, 28×4, 14×8, 7×16. `./glaux.py probe <cluster>`, run on t
 cluster, compares them with `sinfo` (physical cores, not hyperthreads), and
 every job prints a `WARNING` line if its node has a different core count.
 
-**Cluster files with several node types.** A cluster whose nodes differ (della:
-AMD Genoa, Intel Cascade Lake, A100 GPU nodes) keeps everything in one
-`machines/<cluster>.cluster`, with no `.env` files: a `[node:<node>]` section per
+**Node types and toolchains.** Everything about a cluster is in one
+`machines/<cluster>.cluster` (della has AMD Genoa, Intel Cascade Lake and A100
+GPU nodes; tiger has one node type): a `[node:<node>]` section per
 node type (`partition`, `extra`, `cores_per_node`, `max_nodes`, and
 `gpus_per_node` for GPU nodes) and a `[toolchain:<name>]` section per toolchain
 (`nodes`, `modules`, `env` with one `NAME=value` per line, and the build flags
@@ -360,8 +361,10 @@ names cannot contain `_`. Settings layer as `[slurm]` < `[node:*]` < `user.ini`.
 `glaux.py` writes the module and export lines from the toolchain into each job
 script, and into `<build_root>/<machine>/setup-<device>.sh` for the build scripts
 (`./glaux.py setup-file <machine>` prints it, e.g. for `scripts/build_hdf5.sh`).
-`machines/della.cluster` is the worked example. Stellar and tiger still use the
-older `.cluster` + `<cluster>_<toolchain>.env` pair.
+A toolchain with `athenak_gpu` may only list node types that have GPUs; the
+CPU benchmarks of a GPU machine run on the node type named by `cpu_node`.
+`machines/della.cluster` is the worked example and `machines/TEMPLATE.cluster`
+documents every key.
 
 **`user.ini`** (INI, never committed) holds your own settings: Slurm account,
 `mail_user`, and where runs and builds go. `glaux.py` reads the first of
@@ -391,41 +394,35 @@ run_root = /scratch/gpfs/$USER/glaux/runs
 send no mail; without `account`, Slurm uses your default account. A test
 fails if a committed `.cluster` file sets `account` or `mail_user`.
 
-**`machines/<cluster>_<Compiler>_<MPI>.env`** (bash) is sourced at the start
-of every build and run job. It loads modules and sets:
+**Toolchain keys.** Besides `nodes`, `modules` and `env`, a toolchain sets
+the build flags:
 
-| Variable | Used for |
+| Key | Used for |
 |---|---|
-| `ATHENA_CONFIGURE_FLAGS` | Appended to `configure.py`, e.g. `--cxx=icpx --mpiccmd=mpiicpx`. Leave it empty to skip Athena++. |
-| `ATHENA_HDF5_FLAGS` | e.g. `-hdf5 --hdf5_path=$HDF5DIR`. Enables the I/O benchmark. |
-| `ATHENAK_CPU_CMAKE_FLAGS` | Compiler, MPI, CPU arch. Leave it empty to skip AthenaK on CPU. |
-| `ATHENAK_GPU_CMAKE_FLAGS` | e.g. `nvcc_wrapper` + `-DKokkos_ENABLE_CUDA=ON -DKokkos_ARCH_HOPPER90=ON`. Leave it empty to skip GPU runs. `@ATHENAK@` expands to the AthenaK source dir. |
-| `ATHENAK_CPU_CXX_FLAGS`, `ATHENAK_GPU_CXX_FLAGS` | Optional extra compiler flags, passed whole as `-DCMAKE_CXX_FLAGS` so they may contain spaces, e.g. `-Xcudafe --diag_suppress=20012` to silence an nvcc warning. |
+| `athena` | Appended to `configure.py`, e.g. `--cxx=icpx --mpiccmd=mpiicpx`. Leave it empty to skip Athena++. |
+| `athena_hdf5` | e.g. `-hdf5 --hdf5_path=$HDF5DIR`. Enables the I/O benchmark. |
+| `athenak_cpu` | Compiler, MPI, CPU arch. Leave it out to skip AthenaK on CPU. |
+| `athenak_gpu` | e.g. `nvcc_wrapper` + `-DKokkos_ENABLE_CUDA=ON -DKokkos_ARCH_HOPPER90=ON`. Leave it out to skip GPU runs. `@ATHENAK@` expands to the AthenaK source dir. |
+| `athenak_cpu_cxx`, `athenak_gpu_cxx` | Optional extra compiler flags, passed whole as `-DCMAKE_CXX_FLAGS` so they may contain spaces, e.g. `-Xcudafe --diag_suppress=20012` to silence an nvcc warning. |
 
-Any other runtime settings (`OMP_PROC_BIND`, `I_MPI_*`, `UCX_*`, …) can go
-in the same file.
+Other runtime settings (`OMP_PROC_BIND`, `I_MPI_*`, `UCX_*`, ...) go in `env`,
+one `NAME=value` per line.
 
-**One file for CPU and GPU.** When the two need different modules (e.g. a
-CUDA-aware MPI installed only on GPU nodes, so CPU binaries must not link it),
-the file can branch on `GLAUX_GPU_ENABLED`. `glaux.py` sets it explicitly,
-overriding your shell: `1` for AthenaK GPU builds and every GPU job, `0` for
-Athena++, AthenaK CPU and every CPU job, in the build scripts and at the top of
-each `job.sh`, so a binary is built and run in the same environment. Unset
-means `0`. Files that ignore it work as before. See
-`stellar_NVHPC_OpenMPI.env`:
+**Different modules for CPU and GPU.** When the two need different modules
+(e.g. a CUDA-aware MPI installed only on GPU nodes, so CPU binaries must not
+link it), put the shared ones in `modules`/`env` and the rest in
+`modules_cpu`/`env_cpu` and `modules_gpu`/`env_gpu`. `glaux.py` writes the lines
+for the device being built or run, at the top of each `job.sh` and in
+`setup-<device>.sh` for the build scripts, so a binary is built and run in the
+same environment. It also sets `GLAUX_GPU_ENABLED` (`1` for AthenaK GPU builds
+and every GPU job, `0` otherwise), overriding your shell, for anything that
+wants to branch on it. See the NVHPC toolchain in `machines/della.cluster`.
 
-```bash
-if [[ ${GLAUX_GPU_ENABLED:-0} == 1 ]]; then
-  module load nvhpc/24.5 openmpi/cuda-12.4/nvhpc-24.5/4.1.6   # + ATHENAK_GPU_* flags
-else
-  module load nvhpc/22.5 openmpi/nvhpc-22.5/4.1.3             # + ATHENA_*, ATHENAK_CPU_* flags
-fi
-```
-
-With one such file per cluster, a bare `./glaux.py submit` builds and runs
-Athena++ (CPU) and AthenaK (CPU and GPU) without asking which toolchain.
-GPU jobs request GPUs with both `--gres=gpu:N` and `--gpus-per-node=N`;
-set `gpus_per_node_flag = 0` in the `.cluster` file to drop the latter (della does).
+A machine with GPUs and a CUDA toolchain lets a bare `./glaux.py submit` build
+and run Athena++ (CPU) and AthenaK (CPU and GPU) without asking which
+toolchain. GPU jobs request GPUs with both `--gres=gpu:N` and
+`--gpus-per-node=N`; set `gpus_per_node_flag = 0` in `[slurm]` to drop the
+latter (della does).
 
 ## Profiling
 
@@ -437,8 +434,8 @@ set `gpus_per_node_flag = 0` in the `.cluster` file to drop the latter (della do
 | `nsys` (NVIDIA) | each rank | `<step>.<rank>.nsys-rep` |
 | `vtune` (Intel) | each rank | `<step>.vtune*/` |
 
-The tool must be available after sourcing the env file, so add e.g.
-`module load linaro-forge` there. Profiled steps run slower, so collect
+The tool must be available in the job's environment, so add e.g.
+`linaro-forge` to the toolchain's `modules`. Profiled steps run slower, so collect
 timing numbers from unprofiled runs.
 
 ## Reading the results

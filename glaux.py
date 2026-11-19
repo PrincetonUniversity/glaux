@@ -2,16 +2,14 @@
 """Build, submit and collect Athena++ / AthenaK benchmarks on a Slurm cluster.
 
     ./glaux.py setup   [--dry-run]       (guided quick start)
-    ./glaux.py probe   stellarai
-    ./glaux.py list    stellarai_Intel-OneAPI_IntelMPI
-    ./glaux.py build   stellarai_Intel-OneAPI_IntelMPI [--build-mode job]
-    ./glaux.py submit  stellarai_Intel-OneAPI_IntelMPI [--verify] [--bench 'athena-*']
-    ./glaux.py collect [--verify] [--all] [--cluster stellarai]
+    ./glaux.py probe   tiger
+    ./glaux.py list    tiger_spr_Intel-OneAPI-IntelMPI
+    ./glaux.py build   tiger_spr_Intel-OneAPI-IntelMPI [--build-mode job]
+    ./glaux.py submit  tiger_spr_Intel-OneAPI-IntelMPI [--verify] [--bench 'athena-*']
+    ./glaux.py collect [--verify] [--all] [--cluster tiger]
 
 A machine is <cluster>_<node>_<toolchain>, from the [node:*] and
-[toolchain:*] sections of machines/<cluster>.cluster (stellar and tiger still
-use machines/<cluster>_<toolchain>.env files with machines/<cluster>.cluster
-for the cluster settings).  Benchmarks are
+[toolchain:*] sections of machines/<cluster>.cluster.  Benchmarks are
 defined in benchmarks.py.
 """
 
@@ -115,30 +113,18 @@ def cluster_machines(cluster):
     return out
 
 
-def is_sectioned(cluster):
-    """Whether machines/<cluster>.cluster defines [node:*] sections."""
-    path = os.path.join(MACHINES, cluster + ".cluster")
-    return os.path.exists(path) and bool(node_sections(read_ini(path),
-                                                       "node"))
-
-
 def known_machines():
-    """Names of the machines: the machines/<cluster>_<toolchain>.env files
-    and the <cluster>_<node>_<toolchain> machines of new-style cluster
-    files."""
-    names = [os.path.basename(p)[:-len(".env")]
-             for p in glob.glob(os.path.join(MACHINES, "*.env"))
-             if not os.path.basename(p).startswith("TEMPLATE")]
+    """Names of the machines of every cluster file."""
+    names = []
     for cluster in known_clusters():
         names += cluster_machines(cluster)
     return sorted(names)
 
 
 class Cluster:
-    """machines/<cluster>.cluster.  A new-style file has [node:*] and
-    [toolchain:*] sections; then `node` picks the node type this object
-    describes (None: just the cluster-wide settings, for run_root etc.).
-    An old-style file has [cpu] and [gpu] sections instead."""
+    """machines/<cluster>.cluster, with [node:*] and [toolchain:*] sections.
+    `node` picks the node type this object describes (None: just the
+    cluster-wide settings, for run_root etc.)."""
 
     # [node:<name>] keys that are not Slurm settings in their own right.
     NODE_KEYS = ("partition", "extra", "cores_per_node", "max_nodes",
@@ -163,9 +149,8 @@ class Cluster:
         paths = dict(cfg["paths"]) if cfg.has_section("paths") else {}
         # Where each setting came from, for `list`.
         self.source = dict.fromkeys(list(slurm) + list(paths), path)
-        cpu = dict(cfg["cpu"]) if cfg.has_section("cpu") else {}
-        gpu = dict(cfg["gpu"]) if cfg.has_section("gpu") else {}
-        if self.nodes and node is not None:
+        cpu, gpu = {"cores_per_node": 0}, {}
+        if node is not None:
             if node not in self.nodes:
                 sys.exit("%s.cluster has no node type %r (nodes: %s)"
                          % (name, node, ", ".join(self.nodes)))
@@ -194,8 +179,6 @@ class Cluster:
             gpu = {"gpus_per_node": ngpu,
                    "cores_per_node": conf.get("cores_per_node", 0),
                    "max_nodes": conf.get("max_nodes", 1)} if ngpu else {}
-        elif self.nodes:
-            cpu = {"cores_per_node": 0}
         # The user file's [slurm] and [paths] apply to every cluster;
         # [<cluster> slurm] and [<cluster> paths] to this one only.
         user = user_config()
@@ -234,8 +217,7 @@ class Cluster:
 
 
 class Machine:
-    """A cluster + toolchain.  Old style: machines/<cluster>_<toolchain>.env.
-    New style: <cluster>_<node>_<toolchain>, from the [node:<node>] and
+    """<cluster>_<node>_<toolchain>, from the [node:<node>] and
     [toolchain:<toolchain>] sections of machines/<cluster>.cluster."""
 
     FLAG_NAMES = ("ATHENA_CONFIGURE_FLAGS", "ATHENA_HDF5_FLAGS",
@@ -243,41 +225,13 @@ class Machine:
 
     def __init__(self, name):
         self.debug = False
-        env_path = name if name.endswith(".env") else os.path.join(
-            MACHINES, name + ".env")
-        if os.path.exists(env_path):
-            self._init_env_file(env_path)
-        elif name.count("_") == 2 and not name.endswith(".env") and \
-                name.split("_")[0] in known_clusters():
-            self._init_sections(name)
-        else:
+        if name.count("_") != 2 or name.split("_")[0] not in known_clusters():
             sys.exit("No such machine: %s\nAvailable machines: %s\n"
-                     "(to add one, copy machines/TEMPLATE.cluster)"
-                     % (name, ", ".join(known_machines()) or "none"))
-
-    def _init_env_file(self, path):
-        self.env_file = os.path.abspath(path)
-        self.name = os.path.basename(path)[:-len(".env")]
-        self.toolchain = None
-        # Debug builds (configure.py -debug, CMAKE_BUILD_TYPE=Debug) live in
-        # their own <code>-<build>-debug directories, next to the optimized
-        # ones, and the benchmarks run those executables.
-        if "_" not in self.name:
-            sys.exit("Machine file must be named <cluster>_<toolchain>.env")
-        self.cluster = Cluster(self.name.split("_", 1)[0])
-        # The env file may branch on GLAUX_GPU_ENABLED (modules that exist
-        # only on GPU nodes), so read it once per device.  Athena++ and the
-        # AthenaK CPU flags come from the CPU reading, the AthenaK GPU flags
-        # from the GPU one.
-        self.vars = read_env_vars(self.env_file, self.FLAG_NAMES)
-        self.gpu_vars = (read_env_vars(self.env_file, self.FLAG_NAMES,
-                                       gpu=True)
-                         if self.cluster.gpus_per_node else dict.fromkeys(
-                             self.FLAG_NAMES, ""))
-
-    def _init_sections(self, name):
+                     "(to add one, run `%s setup` or see "
+                     "machines/TEMPLATE.cluster)"
+                     % (name, ", ".join(known_machines()) or "none",
+                        command()))
         self.name = name
-        self.env_file = None
         cluster, node, toolchain = name.split("_")
         if name not in cluster_machines(cluster):
             sys.exit("No such machine: %s\nAvailable machines: %s"
@@ -305,9 +259,6 @@ class Machine:
         """Shell lines that set up the environment to build or run `device`
         code: the toolchain's modules and exports.  Always sets
         GLAUX_GPU_ENABLED, never inherited from the caller's shell."""
-        if self.toolchain is None:
-            return "export %s=%s\nsource %s" % (
-                GPU_TOGGLE, gpu_toggle(device), shlex.quote(self.env_file))
         tc, dev = self.toolchain, device
 
         def get(key):
@@ -333,10 +284,8 @@ class Machine:
         return "\n".join(lines).replace("{build_dir}", build_dir)
 
     def setup_file(self, device):
-        """A file to source (see setup_script) for build scripts: the .env
-        file, or one written under the machine's build directory."""
-        if self.toolchain is None:
-            return self.env_file
+        """A file to source (see setup_script) for build scripts, written
+        under the machine's build directory."""
         path = os.path.join(self.cluster.build_root, self.name,
                             "setup-%s.sh" % device)
         text = self.setup_script(device) + "\n"
@@ -389,34 +338,6 @@ def gpu_toggle(device):
     `device`: "1" on GPUs, "0" otherwise.  Always set explicitly, never
     inherited from the caller's shell, so builds and runs agree."""
     return "1" if device == "gpu" else "0"
-
-
-def read_env_vars(env_file, names, gpu=False):
-    """Source the env file with a no-op `module` and read some variables.
-
-    Only used to decide what can be built, so module loads are skipped.
-    GLAUX_GPU_ENABLED is 1 with `gpu`, else 0, as in the real builds and
-    jobs.  Anything the file prints to stderr, or a failed `source`, is
-    reported (once): a broken env file would otherwise just leave every flag
-    empty.
-    """
-    script = 'module() { :; }; ml() { :; }; source "$1" >/dev/null; rc=$?; '
-    script += "".join('printf "%%s\\0" "${%s:-}"; ' % n for n in names)
-    script += "exit $rc"
-    env = dict(os.environ, **{GPU_TOGGLE: gpu_toggle("gpu" if gpu else "cpu")})
-    p = subprocess.Popen(["bash", "-c", script, "_", env_file],
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         universal_newlines=True, env=env)
-    out, err = p.communicate()
-    if p.returncode or err.strip():
-        msg = "WARNING: sourcing %s (with `module` disabled) %s:\n%s" % (
-            env_file, "failed (rc=%d)" % p.returncode if p.returncode
-            else "printed errors",
-            "".join("  " + line for line in err.strip().splitlines(True)))
-        if (env_file, msg) not in _warned:
-            _warned.add((env_file, msg))
-            print(msg, file=sys.stderr)
-    return dict(zip(names, out.split("\0")))
 
 
 def machines_for(names, debug=False):
@@ -1606,8 +1527,8 @@ def main():
 
     def add_selection(sp):
         sp.add_argument("machine", nargs="*",
-                        help="machine env names or paths (default: ask, "
-                             "among the inferred cluster's machines/ files)")
+                        help="machine names (default: ask, among the "
+                             "inferred cluster's machines)")
         sp.add_argument("--cluster", help="cluster whose machines to offer "
                                           "(default: inferred from Slurm and "
                                           "the hostname)")
@@ -1690,7 +1611,7 @@ def main():
             action.help = "list what would be removed; remove nothing"
     sp.add_argument("--orphans", action="store_true",
                     help="also remove build directories of machines that no "
-                         "longer have a machines/*.env file (e.g. renamed "
+                         "longer exist (e.g. renamed "
                          "toolchains)")
     sp.add_argument("-y", "--yes", action="store_true",
                     help="remove without asking")

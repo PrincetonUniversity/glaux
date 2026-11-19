@@ -1,14 +1,19 @@
 # Cluster description for glaux.py (INI format, read by Python).
 # One file per cluster: machines/<cluster>.cluster
-# Every machines/<cluster>_*.env file shares these settings.
+#
+# A machine is <cluster>_<node>_<toolchain>: one [node:<node>] section
+# below plus one [toolchain:<toolchain>] section that lists it in `nodes`.
+# Section names cannot contain '_'.  Check the node numbers with
+# `./glaux.py probe tiger`.
+#
+# This file holds facts about the cluster and is committed.  Per-user
+# settings (Slurm account, mail_user, run_root, ...) go in user.ini instead:
+# see user.ini.example.  $VARS in [slurm] values are expanded.  Settings
+# are layered: [slurm] < [node:<node>] < user.ini.
 
 [slurm]
-# Leave a partition empty to use the cluster default.
-cpu_partition =
-gpu_partition =
-# Extra #SBATCH lines, separated by ';' (e.g. --constraint=intel;--exclusive)
-cpu_extra     = --exclusive
-gpu_extra     = --exclusive
+# Settings shared by every node type; a [node:*] section may override any
+# of them.  Leave a partition empty to use the cluster default.
 # Extra srun flags for every run step.
 srun_cpu_flags =
 srun_gpu_flags = --gpus-per-task=1
@@ -19,8 +24,8 @@ cpu_bind = ldoms
 #            clusters, whose compute nodes have no compilers)
 #   job   -- as Slurm jobs on compute nodes (runs depend on them)
 # Override per invocation with --build-mode.  With "login", -xHost and
-# Kokkos_ARCH_NATIVE target the login node's CPU: name the compute nodes'
-# arch explicitly in the .env files if the two differ.
+# Kokkos_ARCH_NATIVE target the login node's CPU: name each node type's
+# arch explicitly in the toolchains instead.
 build_mode    = login
 build_cpus    = 8          # parallel make jobs (keep modest on login nodes)
 build_time    = 00:45:00   # time limit for build jobs (build_mode = job)
@@ -32,16 +37,49 @@ verify_time   = 00:15:00
 verify_step_time = 00:03:00
 verify_extra  =
 
-# Check node sizes with `./glaux.py probe tiger` on the cluster.
-[cpu]
-cores_per_node = 112       # physical cores per node (2 x 56)
-max_nodes      = 4         # largest multi-node CPU run to submit
+# ---- Node types ---------------------------------------------------------
+# partition, extra (#SBATCH lines separated by ';'), cores_per_node (physical
+# cores; full-node steps use all of them), max_nodes (largest multi-node run
+# to submit), gpus_per_node (omit for CPU-only nodes), cpu_node (GPU nodes
+# only: the node type whose partition, extra, cores and max_nodes the CPU
+# jobs use).
 
-[gpu]
-# Set gpus_per_node = 0 for a cluster without GPUs.
-gpus_per_node  = 4         # unconfirmed: run probe
-cores_per_node = 64        # unconfirmed: run probe (cores on a GPU node)
-max_nodes      = 2         # largest multi-node GPU run to submit
+# Intel Sapphire Rapids (Xeon Platinum 8480+, 2 x 56 cores).  The login
+# nodes are Sapphire Rapids too, so building there matches the compute nodes.
+[node:spr]
+partition      =
+extra          = --exclusive
+cores_per_node = 112
+max_nodes      = 4
+
+# GPU nodes (H100, 4 per node) have no toolchain yet, so no machine uses
+# them.  To add one, run `./glaux.py probe tiger` for the numbers, add a
+# [node:h100] section (gpus_per_node, cores_per_node, max_nodes,
+# cpu_node = spr) and list it in a toolchain's `nodes` with athenak_gpu set.
+
+# ---- Toolchains ---------------------------------------------------------
+# nodes      node types this toolchain builds and runs for
+# modules    modules to load, after `module purge`
+# env        one NAME=value per line, exported (shell syntax).  {build_dir}
+#            is this machine's build directory.
+# athena, athena_hdf5   configure.py flags (Athena++, without / with HDF5)
+# athenak_cpu, athenak_gpu   CMake flags; @ATHENAK@ is the source directory
+# athenak_cpu_cxx, athenak_gpu_cxx   -DCMAKE_CXX_FLAGS value
+# modules_cpu, env_cpu, modules_gpu, env_gpu   added only for that device
+
+# Intel oneAPI 2024.2 compilers + Intel MPI 2021.15 (CPU only).  Intel MPI's
+# mpicxx wraps g++, so build with mpiicpx.  The hdf5 module installs into
+# lib64, and Athena++ only adds -L$HDF5DIR/lib: without --lib_path the linker
+# falls back to the system's serial /usr/lib64/libhdf5.so and fails with
+# undefined H5Pset_fapl_mpio.
+[toolchain:Intel-OneAPI-IntelMPI]
+nodes       = spr
+modules     = anaconda3/2026.7 intel-tbb/2021.13 intel-rt/2024.2 intel/2024.2 intel-oneapi/2024.2 intel-mpi/oneapi/2021.15 hdf5/oneapi-2024.2/intel-mpi/1.14.4
+env         = OMP_PROC_BIND=close
+              OMP_PLACES=cores
+athena      = --cxx=icpx --mpiccmd=mpiicpx --cflag=-xSAPPHIRERAPIDS
+athena_hdf5 = -hdf5 --hdf5_path=${HDF5DIR:-} --lib_path=${HDF5DIR:-}/lib64
+athenak_cpu = -DCMAKE_CXX_COMPILER=mpiicpx -DAthena_ENABLE_MPI=ON -DKokkos_ARCH_SPR=ON
 
 [paths]
 # Where builds and run directories go (default: inside this repo).  Point

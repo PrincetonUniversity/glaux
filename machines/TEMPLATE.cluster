@@ -1,25 +1,26 @@
 # Cluster description for glaux.py (INI format, read by Python).
 # One file per cluster: machines/<cluster>.cluster
-# Every machines/<cluster>_*.env file shares these settings.
 #
 # Copy to machines/<cluster>.cluster and fill in.
 #
+# A machine is <cluster>_<node>_<toolchain>: one [node:<node>] section
+# below plus one [toolchain:<toolchain>] section that lists it in `nodes`.
+# Section names cannot contain '_'.  Check the node numbers with
+# `./glaux.py probe <cluster>`.
+#
 # This file holds facts about the cluster and is committed.  Per-user
 # settings (Slurm account, mail_user, run_root, ...) go in user.ini instead:
-# see user.ini.example.  $VARS in [slurm] values are expanded.
+# see user.ini.example.  $VARS in [slurm] values are expanded.  Settings
+# are layered: [slurm] < [node:<node>] < user.ini.
 
 [slurm]
-# Leave a partition empty to use the cluster default.
-cpu_partition =
-gpu_partition =
-# Extra #SBATCH lines, separated by ';' (e.g. --constraint=intel;--exclusive)
-cpu_extra     = --exclusive
-gpu_extra     = --exclusive
+# Settings shared by every node type; a [node:*] section may override any
+# of them.  Leave a partition empty to use the cluster default.
+# GPU jobs get --gres=gpu:N and --gpus-per-node=N; set 0 to drop the latter.
+# gpus_per_node_flag = 1
 # Extra srun flags for every run step.
 srun_cpu_flags =
 srun_gpu_flags = --gpus-per-task=1
-# GPU jobs get --gres=gpu:N and --gpus-per-node=N; set 0 to drop the latter.
-# gpus_per_node_flag = 1
 # CPU binding for CPU jobs, exported as SLURM_CPU_BIND (srun's --cpu-bind).
 cpu_bind = ldoms
 # Where to compile:
@@ -27,8 +28,8 @@ cpu_bind = ldoms
 #            clusters, whose compute nodes have no compilers)
 #   job   -- as Slurm jobs on compute nodes (runs depend on them)
 # Override per invocation with --build-mode.  With "login", -xHost and
-# Kokkos_ARCH_NATIVE target the login node's CPU: name the compute nodes'
-# arch explicitly in the .env files if the two differ.
+# Kokkos_ARCH_NATIVE target the login node's CPU: name each node type's
+# arch explicitly in the toolchains instead.
 build_mode    = login
 # Optional, per device (cpu or gpu), overriding build_mode: e.g. GPU builds as
 # jobs on a GPU node (the toolchain's CUDA-aware MPI may exist only there)
@@ -45,17 +46,72 @@ verify_time   = 00:15:00
 verify_step_time = 00:03:00
 verify_extra  =
 
-# Full-node steps use every core and GPU listed here; check the numbers
-# with `./glaux.py probe <cluster>` on the cluster.
-[cpu]
-cores_per_node = 64        # physical cores per node
-max_nodes      = 4         # largest multi-node CPU run to submit
+# ---- Node types ---------------------------------------------------------
+# partition, extra (#SBATCH lines separated by ';', e.g. --constraint=intel),
+# cores_per_node (physical cores; full-node steps use all of them),
+# max_nodes (largest multi-node run to submit), gpus_per_node (omit for
+# CPU-only nodes), cpu_node (GPU nodes only: the node type whose partition,
+# extra, cores and max_nodes the CPU jobs use; some sites refuse CPU-only
+# jobs on GPU nodes).  Leave a partition empty to use the cluster default.
 
-[gpu]
-# Set gpus_per_node = 0 for a cluster without GPUs.
-gpus_per_node  = 4
+[node:cpu]
+partition      =
+extra          = --exclusive
+cores_per_node = 64        # physical cores per node
+max_nodes      = 4
+
+[node:gpu]
+partition      =
+extra          = --exclusive
 cores_per_node = 64        # cores on a GPU node
-max_nodes      = 2         # largest multi-node GPU run to submit
+max_nodes      = 2
+gpus_per_node  = 4
+cpu_node       = cpu
+
+# ---- Toolchains ---------------------------------------------------------
+# nodes      node types this toolchain builds and runs for.  A toolchain with
+#            athenak_gpu may only list node types that have GPUs.
+# modules    modules to load, after `module purge`
+# env        one NAME=value per line, exported (shell syntax).  {build_dir}
+#            is this machine's build directory.
+# athena, athena_hdf5   configure.py flags (Athena++, without / with HDF5),
+#            added to the per-benchmark flags.  Leave athena empty to skip
+#            Athena++, athena_hdf5 empty to skip the HDF5 benchmark:
+#              --cxx=g++|icpx|clang++|aocc|nvc++|cray|...
+#              --mpiccmd=mpiicpx                  (Intel MPI + icpx)
+#              --cflag=-march=znver4              (extra compiler flags)
+#              -hdf5 --hdf5_path=$HDF5DIR
+# athenak_cpu, athenak_gpu   CMake flags; leave one out to skip that build
+#            (and every benchmark that needs it).  @ATHENAK@ is the AthenaK
+#            source directory.  CUDA, HIP and SYCL examples:
+#              -DCMAKE_CXX_COMPILER=@ATHENAK@/kokkos/bin/nvcc_wrapper
+#                -DKokkos_ENABLE_CUDA=ON -DKokkos_ARCH_HOPPER90=ON
+#                -DAthena_ENABLE_MPI=ON
+#              -DCMAKE_CXX_COMPILER=hipcc -DKokkos_ENABLE_HIP=ON
+#                -DKokkos_ARCH_AMD_GFX90A=ON -DAthena_ENABLE_MPI=ON
+#              -DCMAKE_CXX_COMPILER=icpx -DKokkos_ENABLE_SYCL=ON
+#                -DKokkos_ARCH_INTEL_PVC=ON -DAthena_ENABLE_MPI=ON
+# athenak_cpu_cxx, athenak_gpu_cxx   -DCMAKE_CXX_FLAGS value, e.g.
+#            -Xcudafe --diag_suppress=20012 (nvcc_wrapper)
+# modules_cpu, env_cpu, modules_gpu, env_gpu   added only for that device,
+#            for toolchains whose CPU and GPU builds need different modules
+#            (a CUDA-aware MPI that exists only on GPU nodes)
+#
+# With build_mode = login, -xhost and Kokkos_ARCH_NATIVE target the login
+# node's CPU: if the compute nodes differ, name their arch explicitly (icpx
+# adds -xhost, so e.g. --cflag=-xSAPPHIRERAPIDS and -DKokkos_ARCH_SPR=ON).
+# Check a toolchain with ./glaux.py submit <machine> --verify.
+
+# >>> example toolchain (`glaux.py setup` replaces it with ones made from `module avail`)
+[toolchain:GCC-OpenMPI]
+nodes       = cpu
+modules     =
+env         = OMP_PROC_BIND=close
+              OMP_PLACES=cores
+athena      = --cxx=g++
+athena_hdf5 =
+athenak_cpu = -DCMAKE_CXX_COMPILER=mpicxx -DAthena_ENABLE_MPI=ON -DKokkos_ARCH_NATIVE=ON
+# <<< example toolchain
 
 [paths]
 # Where builds and run directories go (default: inside this repo).  Point

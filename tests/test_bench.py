@@ -370,14 +370,14 @@ class TestNames(unittest.TestCase):
     def test_known_clusters_and_machines_skip_templates(self):
         self.assertNotIn("TEMPLATE", glaux.known_clusters())
         self.assertIn("tiger", glaux.known_clusters())
-        self.assertIn("tiger_Intel-OneAPI_IntelMPI", glaux.known_machines())
+        self.assertIn("tiger_spr_Intel-OneAPI-IntelMPI", glaux.known_machines())
         self.assertFalse([m for m in glaux.known_machines()
                           if m.startswith("TEMPLATE")])
 
     def test_unknown_machine_lists_the_available_ones(self):
         with self.assertRaises(SystemExit) as e:
             glaux.Machine("nosuch_x")
-        self.assertIn("tiger_Intel-OneAPI_IntelMPI", str(e.exception.code))
+        self.assertIn("tiger_spr_Intel-OneAPI-IntelMPI", str(e.exception.code))
 
     def test_cluster_names_cannot_contain_underscores(self):
         with self.assertRaises(SystemExit) as e:
@@ -440,7 +440,6 @@ class TestSectionedCluster(unittest.TestCase):
         self.assertEqual(glaux.cluster_machines("c"),
                          ["c_cpun_GCC-OMPI", "c_gpun_CUDA"])
         self.assertIn("c_gpun_CUDA", glaux.known_machines())
-        self.assertTrue(glaux.is_sectioned("c"))
 
     def test_node_sections_override_slurm_and_set_sizes(self):
         cpu = glaux.Machine("c_cpun_GCC-OMPI").cluster
@@ -526,81 +525,6 @@ class TestSectionedCluster(unittest.TestCase):
         self.assertIn("nope", str(e.exception.code))
 
 
-class TestEnvFile(unittest.TestCase):
-
-    NAMES = ("ATHENA_CONFIGURE_FLAGS", "ATHENAK_GPU_CMAKE_FLAGS")
-
-    def read(self, text, gpu=False):
-        stderr = io.StringIO()
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "c_t.env")
-            with open(path, "w") as f:
-                f.write(text)
-            with mock.patch("sys.stderr", stderr):
-                out = glaux.read_env_vars(path, self.NAMES, gpu=gpu)
-        return out, stderr.getvalue()
-
-    def test_reads_variables_with_modules_disabled(self):
-        out, err = self.read('module load gcc\nexport ATHENA_CONFIGURE_FLAGS='
-                             '"--cxx=g++ -x"\necho loaded\n')
-        self.assertEqual(out, {"ATHENA_CONFIGURE_FLAGS": "--cxx=g++ -x",
-                               "ATHENAK_GPU_CMAKE_FLAGS": ""})
-        self.assertEqual(err, "")
-
-    def test_reports_errors_while_sourcing(self):
-        out, err = self.read('export ATHENA_CONFIGURE_FLAGS=a\nnosuchcommand\n')
-        self.assertEqual(out["ATHENA_CONFIGURE_FLAGS"], "a")
-        self.assertIn("WARNING", err)
-        self.assertIn("nosuchcommand", err)
-
-    def test_reports_syntax_errors(self):
-        out, err = self.read('export ATHENA_CONFIGURE_FLAGS="a\n')
-        self.assertIn("WARNING", err)
-
-    def test_committed_env_files_source_cleanly(self):
-        for name in glaux.known_machines():
-            if not os.path.exists(os.path.join(REPO, "machines",
-                                               name + ".env")):
-                continue
-            for gpu in (False, True):
-                with self.subTest(machine=name, gpu=gpu):
-                    with open(os.path.join(REPO, "machines",
-                                           name + ".env")) as f:
-                        _, err = self.read(f.read(), gpu)
-                    self.assertEqual(err, "")
-
-    BRANCHING = ('if [[ ${GLAUX_GPU_ENABLED:-0} == 1 ]]; then\n'
-                 '  export ATHENA_CONFIGURE_FLAGS=""\n'
-                 '  export ATHENAK_GPU_CMAKE_FLAGS="-DGPU"\n'
-                 'else\n'
-                 '  export ATHENA_CONFIGURE_FLAGS="--cxx=g++"\n'
-                 'fi\n')
-
-    def test_the_toggle_selects_the_branch(self):
-        cpu, _ = self.read(self.BRANCHING)
-        gpu, _ = self.read(self.BRANCHING, gpu=True)
-        self.assertEqual(cpu, {"ATHENA_CONFIGURE_FLAGS": "--cxx=g++",
-                               "ATHENAK_GPU_CMAKE_FLAGS": ""})
-        self.assertEqual(gpu, {"ATHENA_CONFIGURE_FLAGS": "",
-                               "ATHENAK_GPU_CMAKE_FLAGS": "-DGPU"})
-
-    def test_a_toggle_in_the_callers_shell_is_overridden(self):
-        with mock.patch.dict(os.environ, {"GLAUX_GPU_ENABLED": "1"}):
-            cpu, _ = self.read(self.BRANCHING)
-        self.assertEqual(cpu["ATHENA_CONFIGURE_FLAGS"], "--cxx=g++")
-
-    def test_unset_toggle_means_cpu_when_sourced_by_hand(self):
-        env = {k: v for k, v in os.environ.items() if k != "GLAUX_GPU_ENABLED"}
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "c_t.env")
-            with open(path, "w") as f:
-                f.write(self.BRANCHING)
-            out = subprocess.check_output(
-                ["bash", "-c", 'source "$1"; echo "$ATHENA_CONFIGURE_FLAGS"',
-                 "_", path], env=env, universal_newlines=True)
-        self.assertEqual(out.strip(), "--cxx=g++")
-
-
 SINFO = """\
 tiger-c001|2:56:1|(null)
 tiger-c002|2:56:1|(null)
@@ -675,7 +599,7 @@ class TestJobScripts(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(self.tmp.cleanup)
-        self.machine = glaux.Machine("tiger_Intel-OneAPI_IntelMPI")
+        self.machine = glaux.Machine("tiger_spr_Intel-OneAPI-IntelMPI")
 
     def test_sbatch_header(self):
         h = glaux.sbatch_header(self.machine.cluster, "j", 2, 112, 1,
@@ -690,8 +614,10 @@ class TestJobScripts(unittest.TestCase):
         self.assertIn("#SBATCH --gpus-per-node=4\n", h)
         self.assertIn("#SBATCH --gres=gpu:4\n", h)
         self.assertNotIn("--gres", glaux.sbatch_header(
-            self.machine.cluster, "j", 1, 4, 1, "01:00:00", "cpu", "o"))
-        self.assertIn("#SBATCH --exclusive\n", h)
+            self.machine.cluster, "j", 1, 4, 1, "01:00:00", "cpu", "o",
+            exclusive=False))
+        self.assertIn("#SBATCH --exclusive\n", glaux.sbatch_header(
+            self.machine.cluster, "j", 1, 112, 1, "01:00:00", "cpu", "o"))
 
     def test_step_command_leaves_out_what_the_job_already_asks_for(self):
         b = [b for b in self.machine.benchmarks()
@@ -713,7 +639,7 @@ class TestJobScripts(unittest.TestCase):
 
     def test_submit_dry_run_writes_scripts_and_submits_nothing(self):
         args = types.SimpleNamespace(
-            machine=["tiger_Intel-OneAPI_IntelMPI"], bench=None, device=None,
+            machine=["tiger_spr_Intel-OneAPI-IntelMPI"], bench=None, device=None,
             dry_run=True, build_mode=None, profiler="none",
             profile_steps="last", time=None, rebuild=False, no_build=False,
             verify=False)
@@ -737,7 +663,7 @@ class TestJobScripts(unittest.TestCase):
         """cmd_submit with every build failing; returns (exit code, sbatch
         calls, number of builds tried)."""
         args = types.SimpleNamespace(
-            machine=["tiger_Intel-OneAPI_IntelMPI"], bench=None, device=None,
+            machine=["tiger_spr_Intel-OneAPI-IntelMPI"], bench=None, device=None,
             dry_run=False, build_mode="login", profiler="none",
             profile_steps="last", time=None, rebuild=True, no_build=False,
             verify=False, keep_going=keep_going)
@@ -766,7 +692,7 @@ class TestJobScripts(unittest.TestCase):
 
     def test_verify_dry_run_writes_one_job_per_device(self):
         args = types.SimpleNamespace(
-            machine=["tiger_Intel-OneAPI_IntelMPI"], bench=None,
+            machine=["tiger_spr_Intel-OneAPI-IntelMPI"], bench=None,
             device="cpu", dry_run=True, build_mode=None, time=None,
             rebuild=False, no_build=True, verify=True)
         out = io.StringIO()
@@ -786,7 +712,7 @@ class TestJobScripts(unittest.TestCase):
 
     def test_verify_no_report_queues_only_the_checks(self):
         args = types.SimpleNamespace(
-            machine=["tiger_Intel-OneAPI_IntelMPI"], bench=None,
+            machine=["tiger_spr_Intel-OneAPI-IntelMPI"], bench=None,
             device="cpu", dry_run=True, build_mode=None, time=None,
             rebuild=False, no_build=True, verify=True, no_report=True)
         with mock.patch("sys.stdout", io.StringIO()):
@@ -812,7 +738,7 @@ class TestJobScripts(unittest.TestCase):
 
     def test_debug_flag_reaches_the_machines_and_the_job(self):
         args = types.SimpleNamespace(
-            machine=["tiger_Intel-OneAPI_IntelMPI"], bench=["athena-mhd-node"],
+            machine=["tiger_spr_Intel-OneAPI-IntelMPI"], bench=["athena-mhd-node"],
             device=None, dry_run=True, build_mode=None, profiler="none",
             profile_steps="last", time=None, rebuild=False, no_build=True,
             verify=False, debug=True)
@@ -867,7 +793,7 @@ class TestOneEnvFileForCpuAndGpu(unittest.TestCase):
 
     GPU_BUILDS_AS_JOBS = "[stellar slurm]\nbuild_mode_gpu = job\n"
 
-    def test_the_old_cuda_env_file_is_gone(self):
+    def test_the_old_cuda_machine_is_gone(self):
         self.assertNotIn("stellar_NVHPC-CUDA_OpenMPI-4.1.8",
                          glaux.known_machines())
 
@@ -911,7 +837,7 @@ class TestOneEnvFileForCpuAndGpu(unittest.TestCase):
         self.assertEqual(glaux.build_mode(m, args, "gpu"), "login")
 
     def test_build_mode_falls_back_to_the_cluster_setting(self):
-        m = glaux.Machine("tiger_Intel-OneAPI_IntelMPI")
+        m = glaux.Machine("tiger_spr_Intel-OneAPI-IntelMPI")
         args = types.SimpleNamespace(build_mode=None)
         self.assertEqual(glaux.build_mode(m, args, "gpu"), "login")
 
@@ -983,13 +909,13 @@ class TestOneEnvFileForCpuAndGpu(unittest.TestCase):
 
 
 class TestBuildScripts(unittest.TestCase):
-    """The build scripts set the toggle before sourcing the env file."""
+    """The build scripts set the toggle before sourcing the setup file."""
 
     def run_script(self, script, *args):
-        """Run a build script up to its failure on a fake env file that
+        """Run a build script up to its failure on a fake setup file that
         records the toggle; returns that record."""
         with tempfile.TemporaryDirectory() as d:
-            env_file = os.path.join(d, "c_t.env")
+            env_file = os.path.join(d, "setup.sh")
             record = os.path.join(d, "record")
             with open(env_file, "w") as f:
                 f.write('echo "$GLAUX_GPU_ENABLED" > %s\n'
@@ -1035,7 +961,7 @@ class TestClean(unittest.TestCase):
                                    ("athenak-gpu",)),
                                   ("stellarai_GCC-CUDA_OpenMPI",
                                    ("athenak-gpu",)),
-                                  ("tiger_Intel-OneAPI_IntelMPI",
+                                  ("tiger_spr_Intel-OneAPI-IntelMPI",
                                    ("athenak-cpu",))):
             for v in variants:
                 os.makedirs(os.path.join(self.builds, machine, v))
@@ -1070,7 +996,7 @@ class TestClean(unittest.TestCase):
         self.assertEqual(self.left(), [
             "stellar_NVHPC-CUDA_OpenMPI-4.1.8/athenak-gpu",
             "stellarai_GCC-CUDA_OpenMPI/athenak-gpu",
-            "tiger_Intel-OneAPI_IntelMPI/athenak-cpu"])
+            "tiger_spr_Intel-OneAPI-IntelMPI/athenak-cpu"])
 
     def test_device_keeps_the_other_device_and_unknown_variants(self):
         self.clean(device="gpu")
@@ -1085,13 +1011,13 @@ class TestClean(unittest.TestCase):
                 if x.startswith(self.MACHINE)]
         self.assertEqual(left, ["athena-blast", "athenak-cpu", "athenak-old"])
 
-    def test_orphans_are_the_clusters_dirs_without_an_env_file(self):
+    def test_orphans_are_the_clusters_dirs_without_a_machine(self):
         out = self.clean(orphans=True)
         self.assertIn("stellar_NVHPC-CUDA_OpenMPI-4.1.8", out)
-        # stellarai and tiger are other clusters' (and have env files).
+        # stellarai and tiger are other clusters' (their machines exist).
         self.assertEqual(self.left(), [
             "stellarai_GCC-CUDA_OpenMPI/athenak-gpu",
-            "tiger_Intel-OneAPI_IntelMPI/athenak-cpu"])
+            "tiger_spr_Intel-OneAPI-IntelMPI/athenak-cpu"])
 
     def test_orphans_cannot_be_combined_with_a_filter(self):
         with self.assertRaises(SystemExit):
@@ -1121,7 +1047,7 @@ class TestClean(unittest.TestCase):
         self.assertEqual(self.left(), before)
 
     def test_nothing_to_remove(self):
-        out = self.clean(machine="tiger_Intel-OneAPI_IntelMPI", device="gpu")
+        out = self.clean(machine="tiger_spr_Intel-OneAPI-IntelMPI", device="gpu")
         self.assertIn("No builds to remove", out)
 
     def test_sizes_are_human_readable(self):

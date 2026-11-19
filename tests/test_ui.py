@@ -331,7 +331,7 @@ class TestMode(unittest.TestCase):
         for argv, mode in ((["--plain"], "plain"), (["--pretty"], "pretty"),
                            ([], None)):
             with mock.patch.object(sys, "argv", ["glaux.py"] + argv + [
-                        "list", "tiger_Intel-OneAPI_IntelMPI"]), \
+                        "list", "tiger_spr_Intel-OneAPI-IntelMPI"]), \
                     mock.patch("sys.stdout", io.StringIO()), \
                     mock.patch("sys.stderr", io.StringIO()):
                 glaux.main()

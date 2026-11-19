@@ -62,6 +62,7 @@ Only placeholder kept: `$GLAUX_BUILD_ROOT`/`{build_dir}` for the NVHPC HDF5 pref
 
 ## Status (2026-11-18)
 - Steps 1-3 done together: della is a single `machines/della.cluster`; `della-amd`/`della-intel` files and all three della `.env` files are gone.
-- Step 4 (stellar, tiger, removing `.env` support and `TEMPLATE.env`) is not done; those clusters still use `.cluster` + `.env`.
+- Step 4 done: stellar and tiger are ported, and `.env` support is removed (`Machine`, `read_env_vars`, `TEMPLATE.env`). `setup` now writes `[node:cpu]` / `[node:gpu]` from `sinfo` into `TEMPLATE.cluster`, and adds a `[toolchain:*]` section per chosen MPI module (CUDA toolchains list the `gpu` node, others `cpu`). Old `[cpu]`/`[gpu]` cluster files are no longer read.
+- tiger has one node type, `spr` (Sapphire Rapids, 112 cores), and one toolchain, `Intel-OneAPI-IntelMPI`; machine `tiger_spr_Intel-OneAPI-IntelMPI`. The old unconfirmed GPU numbers were dropped: with no GPU toolchain, a GPU node type would define no machine.
 - Added after the plan: `cpu_node` on GPU node types (della rejects CPU-only jobs on A100 nodes; `a100` uses `cpu_node = genoa`), and `glaux.py setup-file <machine>` for `scripts/build_hdf5.sh`.
 - The NVHPC toolchain pins `Kokkos_ARCH_ZEN2` (A100 nodes have AMD Rome CPUs) instead of `NATIVE`.

@@ -2,7 +2,7 @@
 
 This is the file to edit to add, remove or resize benchmarks.
 
-A *build* is one executable per toolchain (machine .env file).  A *benchmark*
+A *build* is one executable per toolchain (machine).  A *benchmark*
 is one Slurm job that runs a sequence of *steps* (srun calls) with the same
 executable and input file, e.g. a sweep over the number of MPI ranks.
 
@@ -14,7 +14,7 @@ of each run), so results are comparable across clusters and toolchains.
 # Builds
 # --------------------------------------------------------------------------
 # Athena++: arguments to configure.py.  The toolchain's ATHENA_CONFIGURE_FLAGS
-# (from the .env file) are appended; @HDF5@ expands to ATHENA_HDF5_FLAGS.
+# (from the toolchain) are appended; @HDF5@ expands to ATHENA_HDF5_FLAGS.
 # Pure MPI, one rank per core: -omp would make MPI_Init_thread request
 # MPI_THREAD_MULTIPLE, which can slow communication.
 ATHENA_BUILDS = {

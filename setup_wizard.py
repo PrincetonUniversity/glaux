@@ -195,15 +195,15 @@ def cluster_values(nodes):
     the GPU type under ("gpu", "type")."""
     cpu = [n for n in nodes.values() if not n[1]] or list(nodes.values())
     gpu = [n for n in nodes.values() if n[1]]
-    out = {("cpu", "cores_per_node"): most_common(n[0] for n in cpu),
-           ("gpu", "gpus_per_node"): 0}
+    out = {("node:cpu", "cores_per_node"): most_common(n[0] for n in cpu),
+           ("node:gpu", "gpus_per_node"): 0}
     if gpu:
         cores, gpus, kind = most_common(n[:3] for n in gpu)
         part = most_common(p for n in gpu for p in n[3])
-        out.update({("gpu", "gpus_per_node"): gpus,
-                    ("gpu", "cores_per_node"): cores,
+        out.update({("node:gpu", "gpus_per_node"): gpus,
+                    ("node:gpu", "cores_per_node"): cores,
                     ("gpu", "type"): kind,
-                    ("slurm", "gpu_partition"):
+                    ("node:gpu", "partition"):
                         "" if not part or part.endswith("*") else part})
     return out
 
@@ -229,26 +229,76 @@ def set_ini_values(text, values):
     return "".join(out)
 
 
+EXAMPLE_TOOLCHAIN = re.compile(r"(?ms)^# >>> example toolchain.*?"
+                               r"^# <<< example toolchain\n\n?")
+NODE_GPU = re.compile(r"(?ms)^\[node:gpu\]\n.*?(?=^\[|\Z)")
+
+
 def cluster_file_text(template, cluster, values):
-    """TEMPLATE.cluster filled in for `cluster` (from sinfo if `values`)."""
+    """TEMPLATE.cluster filled in for `cluster` (from sinfo if `values`),
+    without its example toolchain, and without a GPU node type if sinfo
+    shows no GPUs."""
     text = template.replace(
         "# Copy to machines/<cluster>.cluster and fill in.",
         "# Written by `glaux.py setup`%s; check with\n"
         "# `%s probe %s`." % (" from sinfo" if values else
                               " (fill in cores and GPUs)", glaux.command(),
                               cluster))
+    text = text.replace("<cluster>", cluster)
+    text = EXAMPLE_TOOLCHAIN.sub("", text)
+    if values and not values.get(("node:gpu", "gpus_per_node")):
+        text = NODE_GPU.sub("", text)
     return set_ini_values(text, values)
 
 
+def example_toolchain(template, cluster):
+    """The template's example toolchain section, for a cluster file that
+    has no toolchain yet."""
+    m = EXAMPLE_TOOLCHAIN.search(template)
+    if not m:
+        return ""
+    lines = m.group(0).splitlines(True)[1:-1]       # without the markers
+    return "".join(lines).replace("<cluster>", cluster)
+
+
+def add_toolchain(text, section):
+    """`text` of a cluster file with a toolchain section added before
+    [paths] (else at the end)."""
+    section = section.rstrip("\n") + "\n\n"
+    m = re.search(r"(?m)^\[paths\]", text)
+    if not m:
+        return text.rstrip("\n") + "\n\n" + section
+    return text[:m.start()] + section + text[m.start():]
+
+
 def cluster_problems(path):
-    """What is wrong with a .cluster file."""
+    """What is wrong with a .cluster file: syntax, node numbers, toolchains
+    that list unknown nodes or build nothing."""
     try:
         cfg = glaux.read_ini(path)
-        cores = cfg.getint("cpu", "cores_per_node")
-        cfg.getint("gpu", "gpus_per_node", fallback=0)
+        nodes = glaux.node_sections(cfg, "node")
+        toolchains = glaux.node_sections(cfg, "toolchain")
+        for name, conf in nodes.items():
+            if int(conf.get("cores_per_node", 0)) <= 0:
+                return ["%s: node %s: cores_per_node must be > 0"
+                        % (path, name)]
+            int(conf.get("gpus_per_node", 0) or 0)
+            int(conf.get("max_nodes", 1))
     except Exception as e:         # configparser has many error classes
         return ["%s: %s" % (path, e)]
-    return [] if cores > 0 else ["%s: cores_per_node must be > 0" % path]
+    if not nodes:
+        return ["%s: no [node:<name>] section" % path]
+    out = []
+    for name, conf in toolchains.items():
+        for node in conf.get("nodes", "").replace(",", " ").split():
+            if node not in nodes:
+                out.append("%s: toolchain %s lists unknown node %s"
+                           % (path, name, node))
+        if not any(conf.get(k) for k in ("athena", "athenak_cpu",
+                                         "athenak_gpu")):
+            out.append("%s: toolchain %s sets no build flags, so nothing "
+                       "would be built" % (path, name))
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -602,44 +652,42 @@ def with_cuda(tc, cuda, arch=None):
                        arch=arch)
 
 
-def env_file_text(template, machine, tc):
-    """TEMPLATE.env filled in for a toolchain."""
-    header = ("# Toolchain %s: written by `glaux.py setup` from `module "
-              "avail`.\n# Check it with %s submit %s --verify."
-              % (tc.name, glaux.command(), machine))
-    text = re.sub(r"(?s)\A#!/usr/bin/env bash\n.*?\n\n",
-                  "#!/usr/bin/env bash\n%s\n\n" % header, template)
-    loads = "".join("module load %s\n" % m for m in tc.modules)
-    loads += "".join(
-        "# Dependencies of %s not checked (%s)\n" % (m, why) if why
-        else "# %s\n" % m for m, why in tc.unchecked)
-    text = text.replace("# module load <compiler> <mpi> <hdf5> <cuda> ...\n",
-                        loads or "# module load ...\n")
+def toolchain_name(tc):
+    """The section name of a toolchain (no '_': it separates the parts of
+    a machine name)."""
+    return tc.name.replace("_", "-")
+
+
+def toolchain_section(tc, nodes):
+    """The [toolchain:<name>] section for a toolchain, for `nodes` (a list
+    of node type names).  Section names cannot contain '_'."""
     athena = "--cxx=%s" % tc.cxx
     if tc.mpicxx != "mpicxx":
         athena += " --mpiccmd=%s" % tc.mpicxx
-    cpu = ("-DCMAKE_CXX_COMPILER=%s -DAthena_ENABLE_MPI=ON "
-           "-DKokkos_ARCH_NATIVE=ON" % tc.mpicxx)
-    values = {"ATHENA_CONFIGURE_FLAGS": athena,
-              "ATHENA_HDF5_FLAGS": "-hdf5 --hdf5_path=${HDF5DIR:-} "
-                                   "--lib_path=${HDF5DIR:-}/lib64"
-                                   if tc.hdf5 else "",
-              "ATHENAK_CPU_CMAKE_FLAGS": cpu, "ATHENAK_GPU_CMAKE_FLAGS": ""}
+    lines = ["# Written by `glaux.py setup` from `module avail`.  Check it "
+             "with",
+             "# `%s submit <machine> --verify`." % glaux.command(),
+             "[toolchain:%s]" % toolchain_name(tc),
+             "nodes       = %s" % " ".join(nodes),
+             "modules     = %s" % " ".join(tc.modules)]
+    lines += ["# Dependencies of %s not checked (%s)" % (m, why) if why
+              else "# %s" % m for m, why in tc.unchecked]
+    lines += ["env         = OMP_PROC_BIND=close",
+              "              OMP_PLACES=cores"]
+    lines += ["athena      = " + athena,
+              "athena_hdf5 = " + ("-hdf5 --hdf5_path=${HDF5DIR:-} "
+                                  "--lib_path=${HDF5DIR:-}/lib64"
+                                  if tc.hdf5 else ""),
+              "athenak_cpu = -DCMAKE_CXX_COMPILER=%s -DAthena_ENABLE_MPI=ON "
+              "-DKokkos_ARCH_NATIVE=ON" % tc.mpicxx]
     if tc.cuda and tc.arch:
-        values["ATHENAK_GPU_CMAKE_FLAGS"] = (
-            "-DCMAKE_CXX_COMPILER=@ATHENAK@/kokkos/bin/nvcc_wrapper "
-            "-DAthena_ENABLE_MPI=ON -DKokkos_ENABLE_CUDA=ON "
-            "-DKokkos_ARCH_%s=ON" % tc.arch)
-    for name, value in values.items():
-        text = re.sub(r'(?m)^export %s=".*?"' % name,
-                      lambda m: 'export %s="%s"' % (name, value), text)
-    if tc.cuda and tc.arch:
-        text = re.sub(r'(?m)^(export ATHENAK_GPU_CMAKE_FLAGS=.*\n)',
-                      lambda m: m.group(1) + "# nvcc_wrapper calls the MPI "
-                      "compiler wrapper as its host compiler.\n"
-                      "export NVCC_WRAPPER_DEFAULT_COMPILER=%s\n" % tc.mpicxx,
-                      text)
-    return text
+        lines += ["# nvcc_wrapper calls the MPI compiler wrapper as its host "
+                  "compiler.",
+                  "env_gpu     = NVCC_WRAPPER_DEFAULT_COMPILER=%s" % tc.mpicxx,
+                  "athenak_gpu = -DCMAKE_CXX_COMPILER=@ATHENAK@/kokkos/bin/"
+                  "nvcc_wrapper -DAthena_ENABLE_MPI=ON "
+                  "-DKokkos_ENABLE_CUDA=ON -DKokkos_ARCH_%s=ON" % tc.arch]
+    return "\n".join(lines) + "\n"
 
 
 # --------------------------------------------------------------------------
@@ -690,7 +738,7 @@ class Context:
         self.interactive = (sys.stdin.isatty() if interactive is None
                             else interactive)
         self.editor = None          # argv, once chosen
-        self.machines = []          # env files set up in this session
+        self.machines = []          # machines set up in this session
 
     # Questions: without a terminal (only allowed with --dry-run) every
     # answer is the default.
@@ -730,6 +778,13 @@ class Context:
         with open(path, "x") as f:
             f.write(text)
         ui.info("Wrote %s" % path)
+
+    def rewrite(self, path, text):
+        """Replace the text of an existing file the user can edit (the
+        cluster file, which this session wrote or the user owns)."""
+        with open(path, "w") as f:
+            f.write(text)
+        ui.info("Updated %s" % path)
 
     def pick_editor(self):
         choices = editor_choices(self.env, self.which)
@@ -862,20 +917,20 @@ def step_cluster_file(ctx, cluster):
     values = cluster_values(nodes) if nodes else {}
     gpu_type = values.pop(("gpu", "type"), "")
     if os.path.exists(path):
-        cfg = glaux.read_ini(path)
-        gpus = cfg.getint("gpu", "gpus_per_node", fallback=0)
+        types = file_nodes(path)
+        gpus = max([n["gpus"] for n in types] or [0])
         ui.info("%s exists: %s cores/node, %d GPUs/node" % (
             os.path.relpath(path, glaux.REPO),
-            cfg.get("cpu", "cores_per_node", fallback="?"), gpus))
+            ", ".join(str(n["cores"]) for n in types) or "?", gpus))
         return {"gpus": gpus, "type": gpu_type}
     if nodes:
         ui.info("From sinfo (%d nodes): %d cores per CPU node; %s" % (
-            len(nodes), values[("cpu", "cores_per_node")],
+            len(nodes), values[("node:cpu", "cores_per_node")],
             "%d x %s GPUs and %d cores per GPU node, partition %s" % (
-                values[("gpu", "gpus_per_node")], gpu_type or "?",
-                values[("gpu", "cores_per_node")],
-                values[("slurm", "gpu_partition")] or "(default)")
-            if values[("gpu", "gpus_per_node")] else "no GPU nodes"))
+                values[("node:gpu", "gpus_per_node")], gpu_type or "?",
+                values[("node:gpu", "cores_per_node")],
+                values[("node:gpu", "partition")] or "(default)")
+            if values[("node:gpu", "gpus_per_node")] else "no GPU nodes"))
     else:
         ui.info("No sinfo here, so fill in cores and GPUs per node by hand.")
     with open(os.path.join(glaux.MACHINES, "TEMPLATE.cluster")) as f:
@@ -883,11 +938,22 @@ def step_cluster_file(ctx, cluster):
     ctx.write(path, cluster_file_text(template, cluster, values))
     ctx.edit(path, cluster_problems)
     if ctx.dry_run or not os.path.exists(path):
-        gpus = values.get(("gpu", "gpus_per_node"), 0)
+        gpus = values.get(("node:gpu", "gpus_per_node"), 0)
     else:
-        gpus = glaux.read_ini(path).getint("gpu", "gpus_per_node",
-                                           fallback=0)
+        gpus = max([n["gpus"] for n in file_nodes(path)] or [0])
     return {"gpus": gpus, "type": gpu_type}
+
+
+def file_nodes(path):
+    """[{"name", "cores", "gpus"}] for the node types of a cluster file."""
+    out = []
+    for name, c in glaux.node_sections(glaux.read_ini(path), "node").items():
+        try:
+            out.append({"name": name, "cores": int(c.get("cores_per_node", 0)),
+                        "gpus": int(c.get("gpus_per_node") or 0)})
+        except ValueError:
+            out.append({"name": name, "cores": 0, "gpus": 0})
+    return out
 
 
 def read_modules(ctx):
@@ -933,19 +999,6 @@ def module_deps(ctx, name):
     return result
 
 
-def env_problems(path):
-    """What is wrong with an env file: bash syntax, or no build flags."""
-    rc, out = run_cmd(["bash", "-n", path])
-    if rc:
-        return ["%s: %s" % (path, out.strip())]
-    flags = glaux.read_env_vars(path, ("ATHENA_CONFIGURE_FLAGS",
-                                       "ATHENAK_CPU_CMAKE_FLAGS",
-                                       "ATHENAK_GPU_CMAKE_FLAGS"))
-    if not any(flags.values()):
-        return ["%s sets no build flags, so nothing would be built" % path]
-    return []
-
-
 def pick_arch(ctx, gpu):
     arch = kokkos_arch(gpu["type"])
     if arch:
@@ -984,9 +1037,9 @@ def pick_toolchain(ctx, modules, gpu):
     deps = lambda name: module_deps(ctx, name)      # noqa: E731
     tc = toolchain(mpi, modules, comp, deps=deps)
     for a, b in load_conflicts(tc.modules, deps):
-        ui.warn("%s conflicts with %s: edit the env file" % (a, b))
+        ui.warn("%s conflicts with %s: edit the cluster file" % (a, b))
     if comp == "gcc" and not ctx.which("g++"):
-        ui.warn("no g++ on PATH: add a gcc module to the env file")
+        ui.warn("no g++ on PATH: add a gcc module to the toolchain")
     if tc.cuda:
         return tc._replace(arch=pick_arch(ctx, gpu))
     cuda = cuda_module(modules)
@@ -1002,15 +1055,21 @@ def pick_toolchain(ctx, modules, gpu):
 
 
 def step_toolchains(ctx, cluster, gpu):
-    """Write one or more machines/<cluster>_<toolchain>.env files."""
+    """Add [toolchain:*] sections to machines/<cluster>.cluster."""
     ui.heading("Toolchains")
-    have = [m for m in glaux.known_machines()
-            if m.split("_", 1)[0] == cluster]
+    path = os.path.join(glaux.MACHINES, cluster + ".cluster")
+    exists = os.path.exists(path)
+    have = glaux.cluster_machines(cluster) if exists else []
     ctx.machines += have
-    if glaux.is_sectioned(cluster):
-        ui.info("machines/%s.cluster defines its node types and toolchains: "
-                "edit its [node:*] and [toolchain:*] sections to add more.\n"
-                "Machines: %s" % (cluster, ", ".join(have) or "none"))
+    types = file_nodes(path) if exists else [
+        {"name": "cpu", "cores": 0, "gpus": 0}] + (
+        [{"name": "gpu", "cores": 0, "gpus": gpu["gpus"]}]
+        if gpu["gpus"] else [])
+    cpu_nodes = [n["name"] for n in types if not n["gpus"]]
+    gpu_nodes = [n["name"] for n in types if n["gpus"]]
+    if not cpu_nodes:
+        ui.warn("%s has no CPU-only node type: add toolchains to it by "
+                "hand." % os.path.relpath(path, glaux.REPO))
         return
     if have:
         ui.info("Existing: %s" % ", ".join(have))
@@ -1021,29 +1080,46 @@ def step_toolchains(ctx, cluster, gpu):
         if modules is None:
             modules = read_modules(ctx)
         tc = pick_toolchain(ctx, modules, gpu)
-        name = "%s_%s" % (cluster, tc.name if tc else "GCC_OpenMPI")
+        if tc is None:
+            with open(os.path.join(glaux.MACHINES, "TEMPLATE.cluster")) as f:
+                section = example_toolchain(f.read(), cluster)
+            names = ["GCC-OpenMPI"]
+            nodes = [cpu_nodes[0]]
+        else:
+            names = [toolchain_name(tc)]
+            nodes = [gpu_nodes[0] if tc.cuda and tc.arch and gpu_nodes
+                     else cpu_nodes[0]]
+            section = toolchain_section(tc, nodes)
+        name = names[0]
+        existing = glaux.node_sections(glaux.read_ini(path), "toolchain") \
+            if exists else {}
         while True:
-            name = ctx.ask("Machine name", name)
-            path = os.path.join(glaux.MACHINES, name + ".env")
-            if not name.startswith(cluster + "_") or "/" in name:
-                ui.warn("the name must start with %s_" % cluster)
-            elif os.path.exists(path):
-                what = ctx.choose("%s exists:" % os.path.relpath(
-                    path, glaux.REPO), [("use it", "use"), ("edit it", "edit"),
-                                        ("pick another name", "rename")])
+            name = ctx.ask("Toolchain name", name)
+            if not re.fullmatch(r"[A-Za-z0-9.-]+", name):
+                ui.warn("use letters, digits, '.' and '-' only (no '_')")
+            elif name in existing:
+                what = ctx.choose("[toolchain:%s] exists:" % name,
+                                  [("use it", "use"), ("edit it", "edit"),
+                                   ("pick another name", "rename")])
                 if what == "edit":
-                    ctx.edit(path, env_problems)
+                    ctx.edit(path, cluster_problems)
                 if what != "rename":
                     break
             else:
-                with open(os.path.join(glaux.MACHINES, "TEMPLATE.env")) as f:
-                    template = f.read()
-                ctx.write(path, env_file_text(template, name, tc)
-                          if tc else template)
-                ctx.edit(path, env_problems)
+                text = section.replace("[toolchain:%s]" % names[0],
+                                       "[toolchain:%s]" % name)
+                if ctx.dry_run or not exists:
+                    ui.info("[dry-run] would add to %s:" % path)
+                    ui.info("".join("    | " + line
+                                    for line in text.splitlines(True)))
+                else:
+                    with open(path) as f:
+                        ctx.rewrite(path, add_toolchain(f.read(), text))
+                ctx.edit(path, cluster_problems)
                 break
-        if name not in ctx.machines:
-            ctx.machines.append(name)
+        machine = "%s_%s_%s" % (cluster, nodes[0], name)
+        if machine not in ctx.machines:
+            ctx.machines.append(machine)
         if not ctx.confirm("Set up another toolchain?", False):
             return
 

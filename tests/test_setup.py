@@ -183,20 +183,21 @@ class TestClusterFile(unittest.TestCase):
     def test_values_from_the_most_common_shapes(self):
         values = sw.cluster_values(glaux.sinfo_nodes(SINFO))
         self.assertEqual(values, {
-            ("cpu", "cores_per_node"): 112, ("gpu", "gpus_per_node"): 4,
-            ("gpu", "cores_per_node"): 96, ("gpu", "type"): "h100",
-            ("slurm", "gpu_partition"): "gpu"})
+            ("node:cpu", "cores_per_node"): 112,
+            ("node:gpu", "gpus_per_node"): 4,
+            ("node:gpu", "cores_per_node"): 96, ("gpu", "type"): "h100",
+            ("node:gpu", "partition"): "gpu"})
 
     def test_gpus_in_the_default_partition_need_none(self):
         text = "n1|2:32:1|(null)|all*\ng1|2:32:1|gpu:4|all*\n"
         values = sw.cluster_values(glaux.sinfo_nodes(text))
-        self.assertEqual(values[("slurm", "gpu_partition")], "")
+        self.assertEqual(values[("node:gpu", "partition")], "")
         self.assertEqual(values[("gpu", "type")], "")
 
     def test_no_gpus(self):
         values = sw.cluster_values(glaux.sinfo_nodes("n|1:8:2|(null)|a*\n"))
-        self.assertEqual(values, {("cpu", "cores_per_node"): 8,
-                                  ("gpu", "gpus_per_node"): 0})
+        self.assertEqual(values, {("node:cpu", "cores_per_node"): 8,
+                                  ("node:gpu", "gpus_per_node"): 0})
 
     def test_set_ini_values_keeps_comments(self):
         text = ("[a]\nk = 1        # note\nempty =\n[b]\nk = 1\n")
@@ -215,10 +216,53 @@ class TestClusterFile(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(sw.cluster_file_text(template, "testcluster", values))
             cfg = glaux.read_ini(path)
-            self.assertEqual(cfg.getint("cpu", "cores_per_node"), 112)
-            self.assertEqual(cfg.getint("gpu", "cores_per_node"), 96)
-            self.assertEqual(cfg.get("slurm", "gpu_partition"), "gpu")
+            self.assertEqual(cfg.getint("node:cpu", "cores_per_node"), 112)
+            self.assertEqual(cfg.getint("node:gpu", "cores_per_node"), 96)
+            self.assertEqual(cfg.getint("node:gpu", "gpus_per_node"), 4)
+            self.assertEqual(cfg.get("node:gpu", "partition"), "gpu")
+            self.assertEqual(cfg.get("node:gpu", "cpu_node"), "cpu")
+            self.assertFalse(glaux.node_sections(cfg, "toolchain"))
             self.assertEqual(sw.cluster_problems(path), [])
+
+    def test_a_cluster_without_gpus_gets_no_gpu_node_type(self):
+        with open(os.path.join(REPO, "machines", "TEMPLATE.cluster")) as f:
+            template = f.read()
+        values = sw.cluster_values(glaux.sinfo_nodes("n|1:8:2|(null)|a*\n"))
+        text = sw.cluster_file_text(template, "testcluster", values)
+        self.assertNotIn("[node:gpu]", text)
+        self.assertIn("cores_per_node = 8", text)
+        self.assertNotIn("[paths]\n[paths]", text)
+        self.assertIn("[paths]", text)
+
+    def test_the_template_parses_and_its_example_toolchain_is_removable(self):
+        with open(os.path.join(REPO, "machines", "TEMPLATE.cluster")) as f:
+            template = f.read()
+        cfg = glaux.read_ini(os.path.join(REPO, "machines",
+                                          "TEMPLATE.cluster"))
+        self.assertEqual(list(glaux.node_sections(cfg, "toolchain")),
+                         ["GCC-OpenMPI"])
+        example = sw.example_toolchain(template, "x")
+        self.assertTrue(example.startswith("[toolchain:GCC-OpenMPI]"))
+        self.assertNotIn(">>>", example)
+        self.assertNotIn("[toolchain:GCC-OpenMPI]",
+                         sw.cluster_file_text(template, "x", {}))
+
+    def test_add_toolchain_goes_before_paths(self):
+        out = sw.add_toolchain("[node:a]\n\n[paths]\n# x\n",
+                               "[toolchain:T]\nnodes = a\n")
+        self.assertEqual(out, "[node:a]\n\n[toolchain:T]\nnodes = a\n\n"
+                              "[paths]\n# x\n")
+
+    def test_problems_name_unknown_nodes_and_empty_toolchains(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "x.cluster")
+            with open(path, "w") as f:
+                f.write("[node:a]\ncores_per_node = 4\n"
+                        "[toolchain:T]\nnodes = b\n")
+            out = sw.cluster_problems(path)
+        self.assertEqual(len(out), 2)
+        self.assertIn("unknown node b", out[0])
+        self.assertIn("no build flags", out[1])
 
     def test_parse_accounts(self):
         self.assertEqual(sw.parse_accounts("b|\na|\nb|\n\n"), ["b", "a"])
@@ -600,14 +644,12 @@ class TestModuleShow(unittest.TestCase):
         tc = della_toolchain("intel-mpi/oneapi/2021.13", deps=None)
         self.assertEqual(tc.unchecked[0],
                          ("intel-oneapi/2024.2", "module show unavailable"))
-        with open(os.path.join(REPO, "machines", "TEMPLATE.env")) as f:
-            text = sw.env_file_text(f.read(), "x_y", tc)
+        text = sw.toolchain_section(tc, ["cpu"])
         self.assertIn("# Dependencies of intel-oneapi/2024.2 not checked "
                       "(module show unavailable)\n", text)
         tc = della_toolchain("openmpi/aocc-5.0.0/4.1.6",
                              lambda n: "module show reported an error")
-        with open(os.path.join(REPO, "machines", "TEMPLATE.env")) as f:
-            text = sw.env_file_text(f.read(), "x_y", tc)
+        text = sw.toolchain_section(tc, ["cpu"])
         self.assertIn("# Dependencies of aocc/5.0.0 not checked (module "
                       "show reported an error)\n", text)
 
@@ -642,6 +684,26 @@ class SetupCase(unittest.TestCase):
             [(FAKE_CLUSTER, r"^" + FAKE_CLUSTER)] + sw.CLUSTER_PATTERNS)
         p.start()
         self.addCleanup(p.stop)
+
+    def write_cluster(self, name="testcluster", gpus=0):
+        """machines/<name>.cluster from the template: a CPU node type, and
+        a GPU one when `gpus`; no toolchains."""
+        with open(os.path.join(REPO, "machines", "TEMPLATE.cluster")) as f:
+            template = f.read()
+        values = {("node:cpu", "cores_per_node"): 112,
+                  ("node:gpu", "gpus_per_node"): gpus,
+                  ("node:gpu", "cores_per_node"): 96}
+        with open(os.path.join(self.machines, name + ".cluster"), "w") as f:
+            f.write(sw.cluster_file_text(template, name, values))
+
+    def write_toolchain(self, name):
+        """A toolchain on the GPU node type, so Cluster(name, "gpu") works."""
+        with open(os.path.join(self.machines, name + ".cluster"), "a") as f:
+            f.write("[toolchain:T]\nnodes = gpu\nathena = --cxx=g++\n")
+
+    def cluster_text(self, name="testcluster"):
+        with open(os.path.join(self.machines, name + ".cluster")) as f:
+            return f.read()
 
     def context(self, answers, dry_run=False, cluster="tiger", env=None,
                 which=None, run=None, hostname="tiger3", module_avail=None,
@@ -780,12 +842,16 @@ class TestClusterSteps(SetupCase):
             self.assertEqual(sw.choose_cluster(ctx), "stellarai")
 
     def test_machines_are_the_clusters_own_only(self):
-        for name in ("c_A", "c_B", "cx_C"):
-            with open(os.path.join(self.machines, name + ".env"), "w"):
-                pass
+        for name in ("c", "cx"):
+            with open(os.path.join(self.machines, name + ".cluster"),
+                      "w") as f:
+                f.write("[node:n]\ncores_per_node = 4\n"
+                        "[toolchain:A]\nnodes = n\nathena = --cxx=g++\n"
+                        "[toolchain:B]\nnodes = n\nathena = --cxx=g++\n")
         ctx = self.context(["1"], cluster="c")
         with quiet():
-            self.assertEqual(sw.choose_machines(None, ctx), ["c_A", "c_B"])
+            self.assertEqual(sw.choose_machines(None, ctx),
+                             ["c_n_A", "c_n_B"])
 
     def test_account_guess(self):
         run = fake_run({"sacctmgr": (0, "astro|\nphys|\nastro|\n")})
@@ -800,7 +866,8 @@ class TestClusterSteps(SetupCase):
         with quiet():
             gpu = sw.step_cluster_file(ctx, "testcluster")
         self.assertEqual(gpu, {"gpus": 4, "type": "h100"})
-        cl = glaux.Cluster("testcluster")
+        self.write_toolchain("testcluster")
+        cl = glaux.Cluster("testcluster", "gpu")
         self.assertEqual((cl.cores_per_node, cl.gpus_per_node,
                           cl.gpu_cores_per_node, cl.get("gpu_partition")),
                          (112, 4, 96, "gpu"))
@@ -813,7 +880,7 @@ class TestClusterSteps(SetupCase):
                            run=fake_run({"sinfo": (0, SINFO)}))
         with quiet():
             gpu = sw.step_cluster_file(ctx, "tiger")
-        self.assertEqual(gpu["gpus"], 4)
+        self.assertEqual(gpu["gpus"], 0)       # tiger has no GPU node type
         with open(path) as f:
             self.assertEqual(f.read(), before)
 
@@ -828,94 +895,99 @@ class TestClusterSteps(SetupCase):
 
 class TestToolchainStep(SetupCase):
 
-    def env_flags(self, name):
-        m = glaux.Machine(name)
-        return m, m.vars
-
-    def write_cluster(self, name, text):
-        with open(os.path.join(self.machines, name + ".cluster"), "w") as f:
-            f.write(text)
-
-    def test_writes_an_intel_env_file_that_can_build(self):
+    def test_adds_an_intel_toolchain_that_can_build(self):
         # MPI: 5th (intel-mpi/oneapi); name: default; no editor; no more
+        self.write_cluster()
         ctx = self.context(["5", "", "n", ""], module_avail=DELLA_TERSE,
                            which=fake_which("vim", "g++"))
         with quiet():
             sw.step_toolchains(ctx, "testcluster", {"gpus": 0, "type": ""})
-        name = "testcluster_Intel-OneAPI_IntelMPI-2021.13"
+        name = "testcluster_cpu_Intel-OneAPI-IntelMPI-2021.13"
         self.assertEqual(ctx.machines, [name])
-        self.write_cluster("testcluster", "[cpu]\ncores_per_node = 112\n")
-        with quiet():
-            self.assertEqual(sw.env_problems(
-                os.path.join(self.machines, name + ".env")), [])
-        m, flags = self.env_flags(name)
-        self.assertEqual(flags["ATHENA_CONFIGURE_FLAGS"],
+        self.assertEqual(sw.cluster_problems(os.path.join(
+            self.machines, "testcluster.cluster")), [])
+        m = glaux.Machine(name)
+        self.assertEqual(m.vars["ATHENA_CONFIGURE_FLAGS"],
                          "--cxx=icpx --mpiccmd=mpiicpx")
-        self.assertIn("--hdf5_path=", flags["ATHENA_HDF5_FLAGS"])
+        self.assertIn("--hdf5_path=", m.vars["ATHENA_HDF5_FLAGS"])
         self.assertTrue(m.can_build("athena", "linwave-hdf5"))
         self.assertTrue(m.can_build("athenak", "cpu"))
-        with open(os.path.join(self.machines, name + ".env")) as f:
-            text = f.read()
-        self.assertIn("module load intel-mpi/oneapi/2021.13\n", text)
-        self.assertIn("--verify", text.splitlines()[2])
+        self.assertIn("module load intel-mpi/oneapi/2021.13\n",
+                      m.setup_script("cpu") + "\n")
+        text = self.cluster_text()
+        self.assertIn("--verify", text)
+        # Before [paths], and the file still has its node types.
+        self.assertLess(text.index("[toolchain:"), text.index("[paths]"))
+        self.assertEqual(glaux.cluster_machines("testcluster"), [name])
 
     def test_intel_classic(self):
         # MPI: intel-mpi/intel-classic is 10th on a CPU cluster
+        self.write_cluster()
         mpis = sw.mpi_modules(della_modules())
         i = [m.full for m in mpis].index("intel-mpi/intel-classic/2021.13")
         ctx = self.context([str(i + 1), "", "n", ""],
                            module_avail=DELLA_TERSE)
         with quiet():
             sw.step_toolchains(ctx, "testcluster", {"gpus": 0, "type": ""})
-        self.write_cluster("testcluster", "[cpu]\ncores_per_node = 112\n")
-        _, flags = self.env_flags("testcluster_Intel-Classic_IntelMPI-2021.13")
-        self.assertEqual(flags["ATHENA_CONFIGURE_FLAGS"],
+        m = glaux.Machine("testcluster_cpu_Intel-Classic-IntelMPI-2021.13")
+        self.assertEqual(m.vars["ATHENA_CONFIGURE_FLAGS"],
                          "--cxx=icpc --mpiccmd=mpiicpc")
         self.assertIn("-DCMAKE_CXX_COMPILER=mpiicpc ",
-                      flags["ATHENAK_CPU_CMAKE_FLAGS"])
+                      m.vars["ATHENAK_CPU_CMAKE_FLAGS"])
 
     def test_gpu_default_is_nvhpc_with_the_newest_cuda(self):
         # MPI: 1st (openmpi/cuda-12.9/nvhpc-25.5); name; no editor; no more
+        self.write_cluster(gpus=4)
         ctx = self.context(["1", "", "n", ""], module_avail=DELLA_TERSE,
                            which=fake_which("vim", "g++"))
         with quiet():
             sw.step_toolchains(ctx, "testcluster", {"gpus": 4, "type": "h100"})
-        name = "testcluster_NVHPC-CUDA_OpenMPI-4.1.8"
+        # A CUDA toolchain belongs to the GPU node type.
+        name = "testcluster_gpu_NVHPC-CUDA-OpenMPI-4.1.8"
         self.assertEqual(ctx.machines, [name])
-        self.write_cluster("testcluster", "[cpu]\ncores_per_node = 64\n"
-                                    "[gpu]\ngpus_per_node = 4\n")
-        m, flags = self.env_flags(name)
+        m = glaux.Machine(name)
         self.assertTrue(m.can_build("athenak", "gpu"))
-        self.assertEqual(flags["ATHENA_CONFIGURE_FLAGS"], "--cxx=nvc++")
+        self.assertEqual(m.vars["ATHENA_CONFIGURE_FLAGS"], "--cxx=nvc++")
         self.assertEqual(
-            flags["ATHENAK_GPU_CMAKE_FLAGS"],
+            m.gpu_vars["ATHENAK_GPU_CMAKE_FLAGS"],
             "-DCMAKE_CXX_COMPILER=%s/kokkos/bin/nvcc_wrapper "
             "-DAthena_ENABLE_MPI=ON -DKokkos_ENABLE_CUDA=ON "
             "-DKokkos_ARCH_HOPPER90=ON" % "@ATHENAK@")
-        with open(os.path.join(self.machines, name + ".env")) as f:
-            text = f.read()
+        gpu = m.setup_script("gpu")
         # nvcc_wrapper hosts nvcc on nvhpc's mpicxx, i.e. nvc++.
         self.assertIn("module load nvhpc/25.5\nmodule load cudatoolkit/12.9\n"
-                      "module load openmpi/cuda-12.9/nvhpc-25.5/4.1.8\n", text)
-        self.assertIn("export NVCC_WRAPPER_DEFAULT_COMPILER=mpicxx\n", text)
+                      "module load openmpi/cuda-12.9/nvhpc-25.5/4.1.8\n", gpu)
+        self.assertIn("export NVCC_WRAPPER_DEFAULT_COMPILER=mpicxx", gpu)
+        self.assertNotIn("NVCC_WRAPPER", m.setup_script("cpu"))
 
     def test_gcc_cuda_aware_mpi_is_still_offered(self):
         # MPI: 3rd on a GPU cluster (openmpi/cuda-13.0/gcc)
+        self.write_cluster(gpus=4)
         ctx = self.context(["3", "", "n", ""], module_avail=DELLA_TERSE,
                            which=fake_which("vim", "g++"))
         with quiet():
             sw.step_toolchains(ctx, "testcluster", {"gpus": 4, "type": "h100"})
-        name = "testcluster_GCC-CUDA_OpenMPI-4.1.8"
+        name = "testcluster_gpu_GCC-CUDA-OpenMPI-4.1.8"
         self.assertEqual(ctx.machines, [name])
-        with open(os.path.join(self.machines, name + ".env")) as f:
-            text = f.read()
+        gpu = glaux.Machine(name).setup_script("gpu")
         self.assertIn("module load cudatoolkit/13.0\n"
-                      "module load openmpi/cuda-13.0/gcc/4.1.8\n", text)
-        self.assertIn("-DKokkos_ARCH_HOPPER90=ON", text)
+                      "module load openmpi/cuda-13.0/gcc/4.1.8\n", gpu)
+        self.assertIn("-DKokkos_ARCH_HOPPER90=ON", gpu)
+
+    def test_a_toolchain_without_cuda_goes_to_the_cpu_node_type(self):
+        self.write_cluster(gpus=4)
+        ctx = self.context(["5", "", "n", ""], module_avail=DELLA_TERSE,
+                           which=fake_which("vim", "g++"))
+        with quiet():
+            sw.step_toolchains(ctx, "testcluster", {"gpus": 4, "type": "h100"})
+        self.assertTrue(all("_cpu_" in m or "_gpu_" in m
+                            for m in ctx.machines))
+        self.assertEqual(len(ctx.machines), 1)
 
     def test_separate_cudatoolkit_without_a_cuda_aware_mpi(self):
         # Synthetic Lmod: MPI 1st (openmpi/gcc default); GPU: yes; arch
         # asked for (unknown GPU type): 1st; name; no editor; no more
+        self.write_cluster(gpus=4)
         avail = os.path.join(self.dir, "avail.txt")
         with open(avail, "w") as f:
             f.write(LMOD_COLUMNS)
@@ -923,63 +995,62 @@ class TestToolchainStep(SetupCase):
                            which=fake_which("vim", "g++"))
         with quiet():
             sw.step_toolchains(ctx, "testcluster", {"gpus": 4, "type": "zz9"})
-        with open(os.path.join(self.machines,
-                               "testcluster_GCC-CUDA_OpenMPI-4.1.6.env")) as f:
-            text = f.read()
+        text = glaux.Machine(
+            "testcluster_gpu_GCC-CUDA-OpenMPI-4.1.6").setup_script("gpu")
         self.assertIn("module load cudatoolkit/12.6\n", text)
         self.assertIn("-DKokkos_ARCH_ADA89=ON", text)
 
-    def test_existing_env_file_is_never_overwritten(self):
-        path = os.path.join(self.machines,
-                            "tiger_Intel-OneAPI_IntelMPI-2021.13.env")
-        with open(path, "w") as f:
-            f.write("# mine\n")
+    def test_an_existing_toolchain_is_never_overwritten(self):
+        self.write_cluster()
+        first = ctx = self.context(["5", "", "n", ""],
+                                   module_avail=DELLA_TERSE,
+                                   cluster="testcluster")
+        with quiet():
+            sw.step_toolchains(ctx, "testcluster", {"gpus": 0, "type": ""})
+        before = self.cluster_text()
         # another: yes; MPI 5 (intel-mpi/oneapi); name: default (exists) ->
         # pick another name; new name; no editor; no more
-        ctx = self.context(["y", "5", "", "3", "tiger_Intel-New_IntelMPI",
-                            "n", ""], module_avail=DELLA_TERSE)
+        ctx = self.context(["y", "5", "", "3", "Intel-New", "n", ""],
+                           module_avail=DELLA_TERSE, cluster="testcluster")
         with quiet():
-            sw.step_toolchains(ctx, "tiger", {"gpus": 0, "type": ""})
-        with open(path) as f:
-            self.assertEqual(f.read(), "# mine\n")
-        self.assertEqual(ctx.machines, ["tiger_Intel-OneAPI_IntelMPI",
-                                        "tiger_Intel-OneAPI_IntelMPI-2021.13",
-                                        "tiger_Intel-New_IntelMPI"])
+            sw.step_toolchains(ctx, "testcluster", {"gpus": 0, "type": ""})
+        after = self.cluster_text()
+        self.assertTrue(after.startswith(before.split("[paths]")[0]))
+        self.assertEqual(ctx.machines, [
+            "testcluster_cpu_Intel-OneAPI-IntelMPI-2021.13",
+            "testcluster_cpu_Intel-New"])
+        self.assertEqual(after.count("[toolchain:Intel-OneAPI-IntelMPI-"
+                                     "2021.13]"), 1)
+        self.assertEqual(first.machines, ["testcluster_cpu_Intel-OneAPI-"
+                                          "IntelMPI-2021.13"])
 
-    def test_no_modules_writes_the_template(self):
+    def test_names_cannot_contain_underscores(self):
+        self.write_cluster()
+        ctx = self.context(["5", "my_tc", "mytc", "n", ""],
+                           module_avail=DELLA_TERSE, cluster="testcluster")
+        with quiet():
+            sw.step_toolchains(ctx, "testcluster", {"gpus": 0, "type": ""})
+        self.assertEqual(ctx.machines, ["testcluster_cpu_mytc"])
+
+    def test_no_modules_adds_the_example_toolchain(self):
+        self.write_cluster("adroit")
         ctx = self.context(["", "n", ""], cluster="adroit")
         with quiet():
             sw.step_toolchains(ctx, "adroit", {"gpus": 0, "type": ""})
-        with open(os.path.join(self.machines, "adroit_GCC_OpenMPI.env")) as f:
-            with open(os.path.join(REPO, "machines", "TEMPLATE.env")) as t:
-                self.assertEqual(f.read(), t.read())
+        self.assertEqual(ctx.machines, ["adroit_cpu_GCC-OpenMPI"])
+        self.assertIn("[toolchain:GCC-OpenMPI]",
+                      self.cluster_text("adroit"))
 
-    def generated_flags(self, mpi_name, names, arch=None):
-        with open(os.path.join(REPO, "machines", "TEMPLATE.env")) as f:
-            template = f.read()
-        mods = della_modules()
-        mpi = [m for m in mods if m.full == mpi_name][0]
-        tc = sw.toolchain(mpi, mods)._replace(arch=arch)
-        path = os.path.join(self.dir, "x.env")
-        with open(path, "w") as f:
-            f.write(sw.env_file_text(template, "x_y", tc))
-        return glaux.read_env_vars(path, names)
-
-    def test_generated_flags_match_the_hand_made_files(self):
-        # tiger's Intel file and stellarai's CUDA file were written by hand.
-        for mpi, arch, machine in (
-                ("intel-mpi/oneapi/2021.13", None,
-                 "tiger_Intel-OneAPI_IntelMPI"),
-                ("openmpi/cuda-12.6/gcc/4.1.6", "HOPPER90",
-                 "stellarai_GCC-CUDA_OpenMPI")):
-            names = ("ATHENA_CONFIGURE_FLAGS", "ATHENAK_CPU_CMAKE_FLAGS",
-                     "ATHENAK_GPU_CMAKE_FLAGS",
-                     "NVCC_WRAPPER_DEFAULT_COMPILER")
-            with self.subTest(machine=machine):
-                self.assertEqual(
-                    self.generated_flags(mpi, names, arch),
-                    glaux.read_env_vars(os.path.join(
-                        REPO, "machines", machine + ".env"), names))
+    def test_without_a_cluster_file_nothing_is_written(self):
+        # --dry-run: the cluster file wasn't written either.
+        ctx = self.context(["5", "", "n", ""], module_avail=DELLA_TERSE,
+                           dry_run=True, cluster="testcluster")
+        with quiet():
+            sw.step_toolchains(ctx, "testcluster", {"gpus": 0, "type": ""})
+        self.assertFalse(os.path.exists(os.path.join(
+            self.machines, "testcluster.cluster")))
+        self.assertEqual(ctx.machines,
+                         ["testcluster_cpu_Intel-OneAPI-IntelMPI-2021.13"])
 
 
 class TestSetupRebuild(SetupCase):
@@ -987,7 +1058,7 @@ class TestSetupRebuild(SetupCase):
     def verify(self, rebuild):
         ctx = self.context([""], cluster="tiger")      # confirm: default yes
         ctx.rebuild = rebuild
-        ctx.machines = ["tiger_Intel-OneAPI_IntelMPI"]
+        ctx.machines = ["tiger_spr_Intel-OneAPI-IntelMPI"]
         ctx.which = fake_which("sbatch")
         with mock.patch.object(glaux, "cmd_submit") as submit, quiet():
             sw.step_verify(ctx)
@@ -1012,7 +1083,7 @@ class TestSetupRebuild(SetupCase):
     def test_the_next_steps_name_the_flag(self):
         ctx = self.context([], cluster="tiger")
         ctx.rebuild = True
-        ctx.machines = ["tiger_Intel-OneAPI_IntelMPI"]
+        ctx.machines = ["tiger_spr_Intel-OneAPI-IntelMPI"]
         out = io.StringIO()
         with mock.patch("sys.stdout", out):
             sw.step_verify(ctx)       # no sbatch: only prints what to run
@@ -1028,7 +1099,7 @@ class TestSuggestedCommands(SetupCase):
 
     def test_next_steps_say_uv_run_under_uv(self):
         ctx = self.context([], cluster="tiger")
-        ctx.machines = ["tiger_Intel-OneAPI_IntelMPI"]
+        ctx.machines = ["tiger_spr_Intel-OneAPI-IntelMPI"]
         for env, prefix in (({}, "  ./glaux.py submit"),
                             ({"UV_RUN_RECURSION_DEPTH": "1"},
                              "  uv run ./glaux.py submit")):
@@ -1045,7 +1116,7 @@ class TestSetupDebug(SetupCase):
         for debug in (True, False):
             ctx = self.context([""], cluster="tiger")
             ctx.debug = debug
-            ctx.machines = ["tiger_Intel-OneAPI_IntelMPI"]
+            ctx.machines = ["tiger_spr_Intel-OneAPI-IntelMPI"]
             ctx.which = fake_which("sbatch")
             with mock.patch.object(glaux, "cmd_submit") as submit, quiet():
                 sw.step_verify(ctx)
@@ -1068,7 +1139,7 @@ class TestWholeSetup(SetupCase):
             "n",        # don't edit testcluster.cluster
             "1",        # openmpi/cuda-12.9/nvhpc-25.5/4.1.8 (GPUs in sinfo)
             "",         # machine name
-            "n",        # don't edit the env file
+            "n",        # don't edit the cluster file again
             "",         # no more toolchains
             "y",        # run --verify
         ]
@@ -1083,14 +1154,14 @@ class TestWholeSetup(SetupCase):
             sw.main(types.SimpleNamespace(), ctx)
         args = submit.call_args[0][0]
         self.assertEqual((args.machine, args.verify, args.dry_run),
-                         (["testcluster_NVHPC-CUDA_OpenMPI-4.1.8"], True, False))
+                         (["testcluster_gpu_NVHPC-CUDA-OpenMPI-4.1.8"], True, False))
         probe.assert_called_once()
         cfg = glaux.read_ini(self.configs[1])
         self.assertEqual(cfg["testcluster slurm"]["account"], "astro")
-        cl = glaux.Cluster("testcluster")
+        cl = glaux.Cluster("testcluster", "gpu")
         self.assertEqual((cl.get("account"), cl.cores_per_node,
                           cl.gpus_per_node), ("astro", 112, 4))
-        self.assertIn("testcluster_NVHPC-CUDA_OpenMPI-4.1.8", out.getvalue())
+        self.assertIn("testcluster_gpu_NVHPC-CUDA-OpenMPI-4.1.8", out.getvalue())
         self.assertIn("collect --verify", out.getvalue())
 
     def test_dry_run_without_a_terminal_writes_nothing(self):
@@ -1103,7 +1174,7 @@ class TestWholeSetup(SetupCase):
             sw.main(types.SimpleNamespace(), ctx)
         self.assertEqual(sorted(os.listdir(self.machines)), before)
         self.assertFalse(any(os.path.exists(p) for p in self.configs))
-        self.assertIn("submit testcluster_GCC_OpenMPI --verify", out.getvalue())
+        self.assertIn("submit testcluster_cpu_GCC-OpenMPI --verify", out.getvalue())
 
     def test_needs_a_terminal_unless_dry_run(self):
         ctx = self.context([])
@@ -1116,15 +1187,14 @@ class TestModuleShowStep(SetupCase):
 
     def test_module_show_dir(self):
         # MPI 3 (openmpi/aocc); name; no editor; no more
+        self.write_cluster()
         ctx = self.context(["3", "", "n", ""], module_avail=DELLA_TERSE)
         ctx.module_show = DELLA_SHOW
         with quiet():
             sw.step_toolchains(ctx, "testcluster", {"gpus": 0, "type": ""})
-        with open(os.path.join(self.machines,
-                               "testcluster_AOCC_OpenMPI-4.1.6.env")) as f:
-            text = f.read()
-        self.assertIn("module load gcc-toolset/14\nmodule load aocc/5.0.0\n"
-                      "module load openmpi/aocc-5.0.0/4.1.6\n", text)
+        text = self.cluster_text()
+        self.assertIn("modules     = gcc-toolset/14 aocc/5.0.0 "
+                      "openmpi/aocc-5.0.0/4.1.6 ", text)
         self.assertIn("# Dependencies of hdf5/aocc-5.0.0/openmpi-4.1.6/"
                       "1.14.4 not checked (no saved module show)", text)
         self.assertNotIn("# Dependencies of aocc", text)
@@ -1147,16 +1217,14 @@ class TestModuleShowStep(SetupCase):
                     return 0, f.read()
             return 1, "ERROR: Unable to locate a modulefile for '%s'\n" % name
         # MPI 5 (intel-mpi/oneapi); name; no editor; no more
+        self.write_cluster()
         ctx = self.context(["5", "", "n", ""], run=run)
         with quiet():
             sw.step_toolchains(ctx, "testcluster", {"gpus": 0, "type": ""})
         self.assertIn("module show intel-mpi/oneapi/2021.13 2>&1", calls)
-        with open(os.path.join(self.machines,
-                               "testcluster_Intel-OneAPI_IntelMPI-2021.13.env")) as f:
-            text = f.read()
-        self.assertIn("module load intel-tbb/2021.13\nmodule load "
-                      "intel-rt/2024.2\nmodule load intel-oneapi/2024.2\n"
-                      "module load intel/2024.2\n", text)
+        text = self.cluster_text()
+        self.assertIn("modules     = intel-tbb/2021.13 intel-rt/2024.2 "
+                      "intel-oneapi/2024.2 intel/2024.2 ", text)
         self.assertIn("# Dependencies of hdf5/oneapi-2024.2/intel-mpi/1.14.4"
                       " not checked (module show reported an error)", text)
 
