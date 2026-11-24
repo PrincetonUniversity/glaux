@@ -1101,6 +1101,36 @@ class TestWriteCsv(unittest.TestCase):
             self.assertEqual(self.read(path), [("intel", "r1", "n001", "1")])
 
 
+class TestFailureExcerpt(unittest.TestCase):
+    WARN = (('"src/mesh/meshblock.cpp", line 608: warning: statement is '
+             'unreachable [code_is_unreachable]\n'), "      return;\n")
+
+    def test_error_found_above_trailing_warnings(self):
+        lines = (["g++ -c a.cpp\n",
+                  '"src/a.cpp", line 3: error: identifier "x" is undefined\n',
+                  "make: *** [obj/a.o] Error 2\n",
+                  "make: *** Waiting for unfinished jobs....\n"]
+                 + list(self.WARN) * 20)
+        out = glaux.failure_excerpt(lines)
+        self.assertIn('line 3: error: identifier "x" is undefined', out)
+        self.assertIn("[obj/a.o] Error 2", out)
+        self.assertNotIn("Waiting for unfinished", out)
+        # The tail is short, so the warnings do not bury the error.
+        self.assertEqual(out.count("warning:"), 2)
+
+    def test_error_count_is_capped(self):
+        lines = ["x.c:%d: error: bad\n" % i for i in range(25)]
+        out = glaux.failure_excerpt(lines)
+        self.assertIn("... (15 more)", out)
+
+    def test_no_error_lines_falls_back_to_tail(self):
+        lines = ["line %d\n" % i for i in range(40)]
+        out = glaux.failure_excerpt(lines)
+        self.assertIn("line 39", out)
+        self.assertIn("line 25", out)
+        self.assertNotIn("line 24", out)
+
+
 class TestDeprecatedStub(unittest.TestCase):
     """bench.py, the old name, warns and then runs glaux.py."""
 

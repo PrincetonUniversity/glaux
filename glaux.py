@@ -637,6 +637,33 @@ def ensure_build(machine, code, build, args, submitted):
     return jobid
 
 
+# What marks a real failure in a build log, as opposed to the warnings
+# that can fill its tail (make runs on past the first error with -j).
+BUILD_ERROR = re.compile(
+    r"\berror\b|\bfatal\b|undefined reference|NVC\+\+-[SF]-|\*\*\*",
+    re.IGNORECASE)
+BUILD_ERROR_IGNORE = re.compile(r"Waiting for unfinished jobs")
+
+
+def failure_excerpt(lines, max_errors=10, tail=5):
+    """The text to show for a failed build: the first error lines of the
+    log (what broke), then its last few lines.  Falls back to a longer
+    tail when nothing looks like an error."""
+    errors = [ln for ln in lines
+              if BUILD_ERROR.search(ln) and not BUILD_ERROR_IGNORE.search(ln)]
+    if not errors:
+        shown = ["    last lines of the log:"]
+        shown += ["      " + ln.rstrip("\n") for ln in lines[-15:]]
+        return "\n".join(shown)
+    shown = ["    first error lines of the log:"]
+    shown += ["      " + ln.rstrip("\n") for ln in errors[:max_errors]]
+    if len(errors) > max_errors:
+        shown.append("      ... (%d more)" % (len(errors) - max_errors))
+    shown.append("    last lines of the log:")
+    shown += ["      " + ln.rstrip("\n") for ln in lines[-tail:]]
+    return "\n".join(shown)
+
+
 def build_here(code, build, cmd, dest, ncpu, dry_run):
     """Build in the current shell (login node), logging to <dest>/build.log."""
     log = os.path.join(dest, "build.log")
@@ -650,9 +677,9 @@ def build_here(code, build, cmd, dest, ncpu, dry_run):
         rc = subprocess.call(cmd, stdout=f, stderr=subprocess.STDOUT, env=env)
     if rc != 0:
         with open(log, errors="replace") as f:
-            tail = f.readlines()[-15:]
-        print("    FAILED (rc=%d); last lines of the log:" % rc)
-        sys.stdout.write("".join("      " + line for line in tail))
+            lines = f.readlines()
+        print("    FAILED (rc=%d)" % rc)
+        print(failure_excerpt(lines))
         return BUILD_FAILED
     print("    done in %ds" % (datetime.datetime.now() - start).seconds)
     return None
