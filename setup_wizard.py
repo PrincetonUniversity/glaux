@@ -131,12 +131,16 @@ CLUSTER_NAME = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
 SLURM_CONFS = ("/etc/slurm/slurm.conf", "/run/slurm/conf/slurm.conf")
 
 
+SECURE = re.compile(r"[-_]secure(\d|[-_]|$)")
+
+
 def match_cluster(text):
-    """The known cluster that a name or hostname points to, or None."""
+    """The known cluster that a name or hostname points to, or None.
+    <cluster>-secure is a cluster of its own, not <cluster>."""
     for label in text.lower().split("."):
         for name, pattern in CLUSTER_PATTERNS:
             if re.search(pattern, label):
-                return name
+                return name + "-secure" if SECURE.search(label) else name
     return None
 
 
@@ -1142,7 +1146,8 @@ def step_user_ini(ctx, cluster):
     user = ctx.env.get("USER", "")
     mail = ctx.ask("Email for failed-job mail (blank: none)",
                    "%s@princeton.edu" % user
-                   if user and cluster in PRC_CLUSTERS else "")
+                   if user and re.sub(r"-secure$", "", cluster) in PRC_CLUSTERS
+                   else "")
     with open(os.path.join(glaux.REPO, "user.ini.example")) as f:
         example = f.read()
     ctx.write(path, user_ini_text(example, cluster, account, mail))

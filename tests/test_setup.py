@@ -142,6 +142,9 @@ class TestInferCluster(unittest.TestCase):
                            ("della-gpu.princeton.edu", "della"),
                            ("della8", "della"), ("della9", "della"),
                            ("tiger3", "tiger"),
+                           ("tiger-secure", "tiger-secure"),
+                           ("della-secure.princeton.edu", "della-secure"),
+                           ("stellar-secure-login1", "stellar-secure"),
                            ("adroit5", "adroit"), ("citadel-login1", "citadel"),
                            ("mymac.local", None), ("saint", None),
                            ("mosaic", None), ("", None)):
