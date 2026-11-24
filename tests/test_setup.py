@@ -19,9 +19,9 @@ sys.path.insert(0, REPO)
 # caller's environment would turn it pretty.
 os.environ.pop("FORCE_COLOR", None)
 
-import glaux            # noqa: E402
-import setup_wizard as sw   # noqa: E402
-import ui               # noqa: E402
+import glaux
+import setup_wizard as sw
+import ui
 
 
 def fake_which(*names):
@@ -508,7 +508,7 @@ def della_deps(name):
 
 def della_toolchain(mpi_name, deps=della_deps):
     mods = della_modules()
-    mpi = [m for m in mods if m.full == mpi_name][0]
+    mpi = next(m for m in mods if m.full == mpi_name)
     return sw.toolchain(mpi, mods, deps=deps)
 
 
@@ -1021,8 +1021,8 @@ class TestToolchainStep(SetupCase):
             "testcluster_cpu_Intel-New"])
         self.assertEqual(after.count("[toolchain:Intel-OneAPI-IntelMPI-"
                                      "2021.13]"), 1)
-        self.assertEqual(first.machines, ["testcluster_cpu_Intel-OneAPI-"
-                                          "IntelMPI-2021.13"])
+        self.assertEqual(first.machines, [("testcluster_cpu_Intel-OneAPI-"
+                                           "IntelMPI-2021.13")])
 
     def test_names_cannot_contain_underscores(self):
         self.write_cluster()

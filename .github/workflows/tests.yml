@@ -19,6 +19,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    name: ruff
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Pinned: a new ruff release can enable new default rules and turn a
+      # passing tree red.  Bump it on purpose, with .ruff.toml.
+      - name: Install ruff
+        run: python -m pip install ruff==0.17.1
+
+      - name: Lint
+        run: ruff check .
+
   test:
     name: py${{ matrix.python }} (${{ matrix.deps }})
     # Pinned, not ubuntu-latest: setup-python has no Python 3.9 build for

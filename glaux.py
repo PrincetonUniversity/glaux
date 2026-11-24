@@ -52,8 +52,8 @@ PROFILERS = {
     "map": ("map --profile --output={out}.map", ""),
     "perf-report": ("perf-report --output={out}.html", ""),
     "ddt": ("ddt --offline --output={out}.ddt.html", ""),
-    "nsys": ("", "nsys profile --trace=cuda,mpi,nvtx,osrt --force-overwrite=true "
-                 "-o {out}.%q{{SLURM_PROCID}}"),
+    "nsys": ("", ("nsys profile --trace=cuda,mpi,nvtx,osrt --force-overwrite=true "
+                  "-o {out}.%q{{SLURM_PROCID}}")),
     "vtune": ("", "vtune -collect hotspots -trace-mpi -result-dir {out}.vtune --"),
 }
 
@@ -813,8 +813,8 @@ def write_job(machine, entries, run_dir, job_name, device, time, desc,
               "for f in \"${failed[@]}\"; do echo \"  FAILED  $f\"; done",
               "echo \"Finished  $(date)\"",
               "",
-              "# Peak memory per step; collect re-queries sacct if this is "
-              "incomplete.",
+              ("# Peak memory per step; collect re-queries sacct if this is "
+               "incomplete."),
               "sacct %s -j \"$SLURM_JOB_ID\" > sacct.txt 2>/dev/null || true"
               % SACCT_ARGS, ""]
 
@@ -822,11 +822,11 @@ def write_job(machine, entries, run_dir, job_name, device, time, desc,
     with open(script, "w") as f:
         f.write("\n".join(lines))
     first = entries[0][0]
-    meta = dict(machine=machine.name, cluster=cl.name, mode=mode,
-                bench=job_name if mode == "verify" else first["name"],
-                code=first["code"], build=first["build"], device=device,
-                desc=desc, profiler=profiler,
-                created=run_dir.rsplit(os.sep, 1)[-1], steps=steps_meta)
+    meta = {"machine": machine.name, "cluster": cl.name, "mode": mode,
+            "bench": job_name if mode == "verify" else first["name"],
+            "code": first["code"], "build": first["build"], "device": device,
+            "desc": desc, "profiler": profiler,
+            "created": run_dir.rsplit(os.sep, 1)[-1], "steps": steps_meta}
     with open(os.path.join(run_dir, "bench.json"), "w") as f:
         json.dump(meta, f, indent=1)
     return script
@@ -1011,29 +1011,29 @@ def collect_rows(run_root, cluster=None, machine=None):
             if eff and s["bench"] not in base:
                 base[s["bench"]] = eff
             b0 = base.get(s["bench"])
-            row = dict(cluster=meta["cluster"], machine=meta["machine"],
-                       mode=meta.get("mode", "bench"), job=meta["bench"],
-                       bench=s["bench"], code=s["code"],
-                       build=s["build"] + (DEBUG_SUFFIX if s.get("debug")
-                                           else ""),
-                       device=s["device"], run=meta["created"], jobid=jobid,
-                       run_dir=run_dir,
-                       step=s.get("step", s["label"]), label=s["label"],
-                       done="rc" in r,
-                       nodes=s["nodes"], ranks=ranks, threads=s["threads"],
-                       gpus=gpus, cells_per_rank=cells or "",
-                       cycles=int(r["cycle"]) if "cycle" in r else "",
-                       zcps="%.4g" % zcps if zcps else "",
-                       zcps_per_rank="%.4g" % per if per else "",
-                       efficiency="%.3f" % (eff / b0) if eff and b0 else "",
-                       solver_s="%.2f" % solver if solver else "",
-                       s_per_cycle="%.4g" % spc if spc else "",
-                       wall_s="%.2f" % r["wall"] if "wall" in r else "",
-                       rss_gb="%.2f" % rss if rss is not None else "",
-                       node_rss_gb=("%.1f" % (rss * s["ranks_per_node"])
-                                    if rss is not None else ""),
-                       rc=r.get("rc", ""), profiler=s.get("profiler", ""),
-                       commit=info.get("commit", "")[:12])
+            row = {"cluster": meta["cluster"], "machine": meta["machine"],
+                   "mode": meta.get("mode", "bench"), "job": meta["bench"],
+                   "bench": s["bench"], "code": s["code"],
+                   "build": s["build"] + (DEBUG_SUFFIX if s.get("debug")
+                                          else ""),
+                   "device": s["device"], "run": meta["created"], "jobid": jobid,
+                   "run_dir": run_dir,
+                   "step": s.get("step", s["label"]), "label": s["label"],
+                   "done": "rc" in r,
+                   "nodes": s["nodes"], "ranks": ranks, "threads": s["threads"],
+                   "gpus": gpus, "cells_per_rank": cells or "",
+                   "cycles": int(r["cycle"]) if "cycle" in r else "",
+                   "zcps": "%.4g" % zcps if zcps else "",
+                   "zcps_per_rank": "%.4g" % per if per else "",
+                   "efficiency": "%.3f" % (eff / b0) if eff and b0 else "",
+                   "solver_s": "%.2f" % solver if solver else "",
+                   "s_per_cycle": "%.4g" % spc if spc else "",
+                   "wall_s": "%.2f" % r["wall"] if "wall" in r else "",
+                   "rss_gb": "%.2f" % rss if rss is not None else "",
+                   "node_rss_gb": ("%.1f" % (rss * s["ranks_per_node"])
+                                   if rss is not None else ""),
+                   "rc": r.get("rc", ""), "profiler": s.get("profiler", ""),
+                   "commit": info.get("commit", "")[:12]}
             rows.append(row)
     return rows
 

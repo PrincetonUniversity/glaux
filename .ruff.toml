@@ -1,0 +1,15 @@
+# Ruff configuration.  Line length matches ../streamline/.ruff.toml.
+line-length = 120
+
+# The code submodules and the build/run trees are not ours to lint.
+extend-exclude = ["codes", "builds", "runs"]
+
+# glaux.py runs on Python 3.6+ (see pyproject.toml); 3.7 is the oldest target
+# ruff knows, and it keeps rules from suggesting newer syntax such as
+# str.removesuffix.
+target-version = "py37"
+
+[lint]
+# UP031 would rewrite every "%" format string.  The code uses them on purpose
+# (one style throughout, with no f-string churn), so the rule stays off.
+ignore = ["UP031"]

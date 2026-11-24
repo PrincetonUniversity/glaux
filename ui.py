@@ -29,12 +29,12 @@ try:
     import rich.markup
     import rich.table
     _rich = rich
-except Exception:
+except Exception:       # noqa: BLE001  any import-time failure means no rich
     _rich = None
 try:
     import questionary
     _questionary = questionary
-except Exception:
+except Exception:       # noqa: BLE001  any import-time failure means no questionary
     _questionary = None
 
 # Replaced in tests to script the answers.
@@ -206,7 +206,7 @@ def choose(prompt, options, default=0):
                        for i, (label, _) in enumerate(pairs)]
             i = _questionary.select(prompt, choices=choices,
                                     default=choices[default]).ask()
-        except Exception as e:      # e.g. a terminal prompt_toolkit can't use
+        except Exception as e:      # noqa: BLE001  e.g. a terminal prompt_toolkit can't use
             warn("arrow-key menu failed (%s); using a numbered one" % e)
         else:
             if i is None:               # Ctrl-C

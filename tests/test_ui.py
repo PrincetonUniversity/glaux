@@ -22,8 +22,8 @@ sys.path.insert(0, REPO)
 # caller's environment would turn it pretty.
 os.environ.pop("FORCE_COLOR", None)
 
-import glaux    # noqa: E402
-import ui       # noqa: E402
+import glaux
+import ui
 
 PY_FILES = sorted(glob.glob(os.path.join(REPO, "*.py")) +
                   glob.glob(os.path.join(REPO, "scripts", "*.py")) +
@@ -96,9 +96,8 @@ class TestPrompts(unittest.TestCase):
             self.assertEqual(run(ui.ask, "Name")[0], "y")
 
     def test_end_of_input_exits(self):
-        with scripted():
-            with self.assertRaises(SystemExit):
-                run(ui.ask, "Name")
+        with scripted(), self.assertRaises(SystemExit):
+            run(ui.ask, "Name")
 
     def test_confirm(self):
         with scripted("", "maybe", "y", "no"):
@@ -339,9 +338,8 @@ class TestMode(unittest.TestCase):
                 self.assertEqual(ui._mode, mode)
         with mock.patch.object(sys, "argv", ["glaux.py", "--plain",
                                              "--pretty", "list"]), \
-                mock.patch("sys.stderr", io.StringIO()):
-            with self.assertRaises(SystemExit):
-                glaux.main()
+                mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            glaux.main()
 
     @unittest.skipIf(ui._rich is None, "rich is not installed")
     def test_pretty_colors_a_pipe(self):
@@ -358,9 +356,8 @@ class TestCodeRules(unittest.TestCase):
     def test_python_3_6_syntax(self):
         # Login nodes may only have Python 3.6 (RHEL 8's system python3).
         for path in PY_FILES:
-            with self.subTest(file=os.path.relpath(path, REPO)):
-                with open(path) as f:
-                    ast.parse(f.read(), path, feature_version=(3, 6))
+            with self.subTest(file=os.path.relpath(path, REPO)), open(path) as f:
+                ast.parse(f.read(), path, feature_version=(3, 6))
 
     def test_no_3_7_only_calls(self):
         pattern = re.compile(r"capture_output\s*=|\btext\s*=\s*True|"
@@ -375,13 +372,12 @@ class TestCodeRules(unittest.TestCase):
 
     def test_only_ui_imports_optional_packages(self):
         pattern = re.compile(r"^\s*(import|from)\s+(rich|questionary)\b",
-                             re.M)
+                             re.MULTILINE)
         for path in PY_FILES:
             if os.path.basename(path) in ("ui.py", "test_ui.py"):
                 continue
-            with open(path) as f:
-                with self.subTest(file=os.path.relpath(path, REPO)):
-                    self.assertIsNone(pattern.search(f.read()))
+            with open(path) as f, self.subTest(file=os.path.relpath(path, REPO)):
+                self.assertIsNone(pattern.search(f.read()))
 
 
 if __name__ == "__main__":

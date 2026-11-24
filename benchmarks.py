@@ -139,15 +139,15 @@ def step(label, nodes, ranks_per_node, threads=1, gpus_per_rank=0,
     cells per MPI rank (one rank per GPU on GPUs).  `input` replaces the
     benchmark's input file for this step only.
     """
-    return dict(label=label, nodes=nodes, ranks_per_node=ranks_per_node,
-                threads=threads, gpus_per_rank=gpus_per_rank,
-                overrides=overrides or {}, cells_per_rank=cells_per_rank,
-                input=input)
+    return {"label": label, "nodes": nodes, "ranks_per_node": ranks_per_node,
+            "threads": threads, "gpus_per_rank": gpus_per_rank,
+            "overrides": overrides or {}, "cells_per_rank": cells_per_rank,
+            "input": input}
 
 
 def bench(name, code, build, device, input, steps, nlim, time, desc):
-    return dict(name=name, code=code, build=build, device=device, input=input,
-                steps=steps, nlim=nlim, time=time, desc=desc)
+    return {"name": name, "code": code, "build": build, "device": device, "input": input,
+            "steps": steps, "nlim": nlim, "time": time, "desc": desc}
 
 
 # --------------------------------------------------------------------------
@@ -255,7 +255,7 @@ def define(cluster):
         #     small, communication-heavy strong-scaling test.
         ranks = max(ot_nodes) * cores
         k = squarefree_part(ranks)
-        side = int(round((ranks * k)**0.5)) * OT_BLOCK
+        side = round((ranks * k)**0.5) * OT_BLOCK
         ov = {"mesh/nx1": side, "mesh/nx2": side,
               "meshblock/nx1": OT_BLOCK, "meshblock/nx2": OT_BLOCK}
         out.append(bench(

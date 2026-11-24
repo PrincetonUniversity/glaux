@@ -22,7 +22,6 @@ import sys
 import glaux
 import ui
 
-
 # --------------------------------------------------------------------------
 # Editors
 # --------------------------------------------------------------------------
@@ -100,7 +99,7 @@ def user_ini_problems(path):
     """What is wrong with a user.ini: parse errors and placeholders."""
     try:
         cfg = glaux.read_ini(path)
-    except Exception as e:         # configparser has many error classes
+    except Exception as e:         # noqa: BLE001  configparser has many error classes
         return ["%s does not parse: %s" % (path, e)]
     out = []
     for sec in cfg.sections():
@@ -284,7 +283,7 @@ def cluster_problems(path):
                         % (path, name)]
             int(conf.get("gpus_per_node", 0) or 0)
             int(conf.get("max_nodes", 1))
-    except Exception as e:         # configparser has many error classes
+    except Exception as e:         # noqa: BLE001  configparser has many error classes
         return ["%s: %s" % (path, e)]
     if not nodes:
         return ["%s: no [node:<name>] section" % path]
@@ -664,8 +663,8 @@ def toolchain_section(tc, nodes):
     athena = "--cxx=%s" % tc.cxx
     if tc.mpicxx != "mpicxx":
         athena += " --mpiccmd=%s" % tc.mpicxx
-    lines = ["# Written by `glaux.py setup` from `module avail`.  Check it "
-             "with",
+    lines = [("# Written by `glaux.py setup` from `module avail`.  Check it "
+              "with"),
              "# `%s submit <machine> --verify`." % glaux.command(),
              "[toolchain:%s]" % toolchain_name(tc),
              "nodes       = %s" % " ".join(nodes),
@@ -681,8 +680,8 @@ def toolchain_section(tc, nodes):
               "athenak_cpu = -DCMAKE_CXX_COMPILER=%s -DAthena_ENABLE_MPI=ON "
               "-DKokkos_ARCH_NATIVE=ON" % tc.mpicxx]
     if tc.cuda and tc.arch:
-        lines += ["# nvcc_wrapper calls the MPI compiler wrapper as its host "
-                  "compiler.",
+        lines += [("# nvcc_wrapper calls the MPI compiler wrapper as its host "
+                   "compiler."),
                   "env_gpu     = NVCC_WRAPPER_DEFAULT_COMPILER=%s" % tc.mpicxx,
                   "athenak_gpu = -DCMAKE_CXX_COMPILER=@ATHENAK@/kokkos/bin/"
                   "nvcc_wrapper -DAthena_ENABLE_MPI=ON "
@@ -1034,7 +1033,7 @@ def pick_toolchain(ctx, modules, gpu):
     if comp is None:
         comp = ctx.choose("%s doesn't name its compiler; which is it?"
                           % mpi.full, list(COMPILERS))
-    deps = lambda name: module_deps(ctx, name)      # noqa: E731
+    deps = lambda name: module_deps(ctx, name)
     tc = toolchain(mpi, modules, comp, deps=deps)
     for a, b in load_conflicts(tc.modules, deps):
         ui.warn("%s conflicts with %s: edit the cluster file" % (a, b))

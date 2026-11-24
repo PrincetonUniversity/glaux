@@ -22,8 +22,8 @@ sys.path.insert(0, REPO)
 # caller's environment would turn it pretty.
 os.environ.pop("FORCE_COLOR", None)
 
-import glaux        # noqa: E402
-import benchmarks   # noqa: E402
+import benchmarks
+import glaux
 
 # (cores/node, max_nodes, GPUs/node, GPU max_nodes): a spread of node shapes.
 CLUSTERS = [(64, 4, 4, 2), (96, 2, 4, 1), (128, 4, 8, 2), (48, 1, 4, 1),
@@ -145,11 +145,11 @@ class TestBenchmarks(unittest.TestCase):
     def test_squarefree_part(self):
         for n in range(1, 500):
             k = benchmarks.squarefree_part(n)
-            root = int(round((n * k)**0.5))
+            root = round((n * k)**0.5)
             self.assertEqual(root * root, n * k)
             # k is the smallest such factor
             for j in range(1, k):
-                r = int(round((n * j)**0.5))
+                r = round((n * j)**0.5)
                 self.assertNotEqual(r * r, n * j)
 
     def test_nodes_upto(self):
@@ -254,16 +254,16 @@ class TestMemory(unittest.TestCase):
 
 
 def fake_step(label, nodes, ranks_per_node, threads=1):
-    return dict(label=label, nodes=nodes, ranks_per_node=ranks_per_node,
-                threads=threads, gpus_per_rank=0, cells_per_rank=None)
+    return {"label": label, "nodes": nodes, "ranks_per_node": ranks_per_node,
+            "threads": threads, "gpus_per_rank": 0, "cells_per_rank": None}
 
 
 def collect_fake_run(steps, zcps=None):
     """collect_rows() on a finished CPU run with these steps; `zcps` maps a
     step label to the zone-cycles/s its log reports."""
-    meta = dict(machine="m_t", cluster="m", mode="bench", bench="b",
-                code="athenak", build="cpu", device="cpu",
-                created="20260101-000000", steps=steps)
+    meta = {"machine": "m_t", "cluster": "m", "mode": "bench", "bench": "b",
+            "code": "athenak", "build": "cpu", "device": "cpu",
+            "created": "20260101-000000", "steps": steps}
     with tempfile.TemporaryDirectory() as root:
         run = os.path.join(root, "m_t", "b", meta["created"])
         os.makedirs(run)
@@ -635,8 +635,8 @@ class TestJobScripts(unittest.TestCase):
         self.assertTrue(h.index("--exclusive") < h.index("--qos=test"))
 
     def test_step_command_leaves_out_what_the_job_already_asks_for(self):
-        b = [b for b in self.machine.benchmarks()
-             if b["name"] == "athena-mhd-node"][0]
+        b = next(b for b in self.machine.benchmarks()
+                 if b["name"] == "athena-mhd-node")
         full, one = b["steps"][-1], b["steps"][0]
         cmd = glaux.step_command(self.machine, b, full, "none", "x",
                                  job=(1, 112))
@@ -886,7 +886,7 @@ class TestOneEnvFileForCpuAndGpu(unittest.TestCase):
         self.assertNotIn("--dependency", out)
 
     def test_one_dry_run_submit_covers_cpu_and_gpu(self):
-        out = self.dry_run()
+        self.dry_run()
         cpu = self.text("runs/%s/athena-mhd-node/*/job.sh" % self.MACHINE)
         gpu = self.text("runs/%s/athenak-gpu-node/*/job.sh" % self.MACHINE)
         self.assertIn("export GLAUX_GPU_ENABLED=0\nmodule purge\n"
@@ -1055,9 +1055,8 @@ class TestClean(unittest.TestCase):
 
     def test_without_a_terminal_it_refuses_unless_told(self):
         before = self.left()
-        with mock.patch("sys.stdin.isatty", return_value=False):
-            with self.assertRaises(SystemExit) as e:
-                self.clean(yes=False)
+        with mock.patch("sys.stdin.isatty", return_value=False), self.assertRaises(SystemExit) as e:
+            self.clean(yes=False)
         self.assertIn("--yes", str(e.exception.code))
         self.assertEqual(self.left(), before)
 
@@ -1106,10 +1105,12 @@ class TestDeprecatedStub(unittest.TestCase):
     """bench.py, the old name, warns and then runs glaux.py."""
 
     def run_stub(self, *args):
-        return subprocess.run(
+        # The older spelling of these arguments is deliberate: this runs on 3.6.
+        return subprocess.run(  # noqa: UP022
             [sys.executable, os.path.join(REPO, "bench.py")] + list(args),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            universal_newlines=True, cwd=tempfile.gettempdir(),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            universal_newlines=True,  # noqa: UP021
+            cwd=tempfile.gettempdir(),
             env=dict(os.environ, GLAUX_PLAIN="1"))
 
     def test_warns_and_runs_glaux(self):
