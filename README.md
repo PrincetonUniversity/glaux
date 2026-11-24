@@ -389,6 +389,23 @@ verify_extra = --qos=test
 run_root = /scratch/gpfs/$USER/glaux/runs
 ```
 
+**Arbitrary `#SBATCH` directives.** `[sbatch]` (every cluster) and
+`[<cluster> sbatch]` (one) add `#SBATCH --<name>=<value>` lines to every job
+script: build, run and verify. An empty value gives a bare flag. They come
+last, so they win over the same option set elsewhere.
+
+```ini
+[della sbatch]
+reservation = my-reservation
+mem         = 0
+exclusive   =
+```
+
+They have their own section because the keys in `[slurm]` are glaux settings
+(`account`, `build_time`, `cpu_bind`, ...), not `sbatch` options, so a typo
+there would not be caught. Names are lower-cased, and a name can appear only
+once per section.
+
 `./glaux.py list <machine>` prints the account, `mail_user`, `build_root` and
 `run_root` in effect and the file each came from. Without `mail_user`, jobs
 send no mail; without `account`, Slurm uses your default account. A test

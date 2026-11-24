@@ -25,3 +25,12 @@ mail_user = you@example.edu
 
 # [della paths]
 # run_root = /scratch/gpfs/$USER/glaux/runs
+
+# Any other #SBATCH directive, added to every job script (build, run, verify):
+# "<name> = <value>" gives "#SBATCH --<name>=<value>", and an empty value
+# gives a bare flag.  "[sbatch]" is for every cluster, "[<cluster> sbatch]"
+# for one.  These come last, so they win over the same option elsewhere.
+# [sbatch]
+# mem-bind =
+# [della sbatch]
+# reservation = my-reservation

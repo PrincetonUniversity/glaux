@@ -190,6 +190,13 @@ class Cluster:
                         into.update(ucfg[sec])
                         self.source.update(dict.fromkeys(ucfg[sec], user))
         self.slurm = {k: os.path.expandvars(v) for k, v in slurm.items()}
+        # [sbatch] / [<cluster> sbatch]: any #SBATCH --<key>=<value>.
+        self.sbatch = {}
+        if user:
+            for sec in ("sbatch", "%s sbatch" % name):
+                if ucfg.has_section(sec):
+                    self.sbatch.update({k: os.path.expandvars(v) for k, v
+                                        in ucfg[sec].items()})
         self.cores_per_node = int(cpu["cores_per_node"])
         self.max_nodes = int(cpu.get("max_nodes", 1))
         self.gpus_per_node = int(gpu.get("gpus_per_node", 0))
@@ -392,6 +399,10 @@ def sbatch_header(cluster, job_name, nodes, ntasks_per_node, cpus_per_task,
             continue
         if extra.strip():
             lines.append("#SBATCH %s" % extra.strip())
+    # Last, so a user directive wins over the same option above.
+    for key, value in cluster.sbatch.items():
+        lines.append("#SBATCH --%s=%s" % (key, value) if value
+                     else "#SBATCH --%s" % key)
     return "\n".join(lines) + "\n"
 
 

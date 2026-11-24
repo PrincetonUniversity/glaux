@@ -619,6 +619,21 @@ class TestJobScripts(unittest.TestCase):
         self.assertIn("#SBATCH --exclusive\n", glaux.sbatch_header(
             self.machine.cluster, "j", 1, 112, 1, "01:00:00", "cpu", "o"))
 
+    def test_sbatch_section_adds_directives_last(self):
+        with open(os.path.join(self.tmp.name, "user.ini"), "a") as f:
+            f.write("[sbatch]\nmem = 0\nreservation =\n"
+                    "[tiger sbatch]\nqos = test\nmem = 10G\n"
+                    "[della sbatch]\nqos = wrong\n")
+        h = glaux.sbatch_header(glaux.Machine(
+            "tiger_spr_Intel-OneAPI-IntelMPI").cluster, "j", 1, 4, 1,
+            "01:00:00", "cpu", "o")
+        self.assertIn("#SBATCH --mem=10G\n", h)     # cluster beats shared
+        self.assertNotIn("--mem=0", h)
+        self.assertIn("#SBATCH --qos=test\n", h)
+        self.assertIn("#SBATCH --reservation\n", h)  # empty value: bare flag
+        self.assertNotIn("wrong", h)
+        self.assertTrue(h.index("--exclusive") < h.index("--qos=test"))
+
     def test_step_command_leaves_out_what_the_job_already_asks_for(self):
         b = [b for b in self.machine.benchmarks()
              if b["name"] == "athena-mhd-node"][0]
