@@ -21,7 +21,9 @@ concurrency:
 jobs:
   test:
     name: py${{ matrix.python }} (${{ matrix.deps }})
-    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
+    # Pinned, not ubuntu-latest: setup-python has no Python 3.9 build for
+    # Ubuntu 26.04 (what ubuntu-latest now is); 24.04 still has 3.8 and up.
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
