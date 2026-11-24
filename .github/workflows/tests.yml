@@ -1,0 +1,51 @@
+name: tests
+
+# The unit tests need no cluster, no Slurm and no submodules, so a plain
+# checkout is enough.  Each Python version runs twice: "plain" is the
+# standard library alone (what glaux.py promises to work with), "full" adds
+# the optional packages from pyproject.toml so the --pretty paths are
+# exercised too.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: py${{ matrix.python }} (${{ matrix.deps }})
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12", "3.13"]
+        deps: [plain, full]
+        include:
+          # The oldest Python setup-python can still install without a
+          # container: 3.7 has builds only up to Ubuntu 22.04 (3.6 only up to
+          # 20.04, which GitHub has retired).  rich and questionary need 3.8+,
+          # so this one is plain only.
+          - python: "3.7"
+            deps: plain
+            os: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install optional packages
+        if: matrix.deps == 'full'
+        # tomli lets the pyproject.toml/environment.yml test run before 3.11.
+        run: python -m pip install rich questionary tomli
+
+      - name: Run tests
+        run: python -m unittest discover tests -v
