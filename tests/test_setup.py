@@ -159,6 +159,12 @@ class TestInferCluster(unittest.TestCase):
         scontrol = [("scontrol", "ClusterName             = My_Cluster\n")]
         self.assertEqual(sw.infer_cluster({}, "x", scontrol)[0], "my-cluster")
 
+    def test_secure_hostname_beats_the_base_slurm_name(self):
+        conf = [("/etc/slurm/slurm.conf", "ClusterName=della\n")]
+        self.assertEqual(sw.infer_cluster({}, "della-secure", conf)[0],
+                         "della-secure")
+        self.assertEqual(sw.infer_cluster({}, "della9", conf)[0], "della")
+
     def test_canonical_names(self):
         self.assertEqual(sw.canonical("Stellar-AI"), "stellarai")
         self.assertEqual(sw.canonical("sai"), "stellarai")
