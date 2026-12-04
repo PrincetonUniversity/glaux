@@ -163,11 +163,16 @@ def infer_cluster(env, hostname, slurm_texts=()):
     (source, text) in `slurm_texts`, then the hostname."""
     sources = [("$SLURM_CLUSTER_NAME", env.get("SLURM_CLUSTER_NAME"))]
     sources += [(src, slurm_cluster_name(text)) for src, text in slurm_texts]
+    host = match_cluster(hostname or "")
     for src, name in sources:
         if name:
-            return (match_cluster(name) or canonical(name),
-                    "Slurm cluster name %r from %s" % (name, src))
-    name = match_cluster(hostname or "")
+            guess = match_cluster(name) or canonical(name)
+            # The secure clusters report the base cluster's Slurm name
+            # (della-secure says "della"); the hostname tells them apart.
+            if host == guess + "-secure":
+                return host, "hostname %s (Slurm says %r)" % (hostname, name)
+            return (guess, "Slurm cluster name %r from %s" % (name, src))
+    name = host
     if name:
         return name, "hostname %s" % hostname
     return None, "hostname %s matches no known cluster" % hostname
