@@ -191,7 +191,10 @@ class Cluster:
                         self.source.update(dict.fromkeys(ucfg[sec], user))
         self.slurm = {k: os.path.expandvars(v) for k, v in slurm.items()}
         # [sbatch] / [<cluster> sbatch]: any #SBATCH --<key>=<value>.
-        self.sbatch = {}
+        # The cluster file's [sbatch] comes first; the user's overrides it.
+        self.sbatch = {k: os.path.expandvars(v) for k, v in
+                       (cfg["sbatch"].items() if cfg.has_section("sbatch")
+                        else ())}
         if user:
             for sec in ("sbatch", "%s sbatch" % name):
                 if ucfg.has_section(sec):

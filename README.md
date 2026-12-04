@@ -393,6 +393,8 @@ run_root = /scratch/gpfs/$USER/glaux/runs
 `[<cluster> sbatch]` (one) add `#SBATCH --<name>=<value>` lines to every job
 script: build, run and verify. An empty value gives a bare flag. They come
 last, so they win over the same option set elsewhere.
+A `.cluster` file can have a plain `[sbatch]` section too (it applies to that
+cluster); the user file's sections override it.
 
 ```ini
 [della sbatch]
