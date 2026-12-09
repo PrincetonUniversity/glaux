@@ -16,6 +16,7 @@ name = "glaux"
 version = "0.1.0"
 description = "HPC cluster performance gauges with Athena++ and AthenaK"
 readme = "README.md"
+license = { text = "BSD-3-Clause" }
 requires-python = ">=3.6"
 dependencies = []
 
