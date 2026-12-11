@@ -467,6 +467,180 @@ class TestSectionedCluster(unittest.TestCase):
             glaux.Machine("c_bad_T")
         self.assertIn("nope", str(e.exception.code))
 
+
+class TestBuildHdf5(unittest.TestCase):
+    """build_hdf5: glaux builds its own HDF5 when the toolchain has none."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.mkdir(os.path.join(self.tmp.name, "machines"))
+        self.cluster_file = os.path.join(self.tmp.name, "machines", "c.cluster")
+        with open(self.cluster_file, "w") as f:
+            f.write(SECTIONED)
+        self.user = os.path.join(self.tmp.name, "user.ini")
+        for patch in (mock.patch.object(glaux, "MACHINES", os.path.join(
+                          self.tmp.name, "machines")),
+                      mock.patch.object(glaux, "USER_CONFIGS", (self.user,))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(self.tmp.cleanup)
+        self.m = glaux.Machine("c_cpun_GCC-OMPI")
+        self.m.cluster.build_root = self.tmp.name
+        self.args = types.SimpleNamespace(
+            bench=None, device=None, dry_run=False, build_mode=None,
+            rebuild=False, keep_going=False)
+
+    def set_mode(self, mode):
+        with open(self.user, "w") as f:
+            f.write("[slurm]\nbuild_hdf5 = %s\n" % mode)
+        self.m = glaux.Machine("c_cpun_GCC-OMPI")
+        self.m.cluster.build_root = self.tmp.name
+
+    def prepare(self, found=None, tty=False, answer=True):
+        """prepare_hdf5 with detect_hdf5 and the terminal faked; returns
+        the prompts shown."""
+        asked = []
+        with mock.patch.object(self.m, "detect_hdf5", return_value=found), \
+                mock.patch("sys.stdin.isatty", return_value=tty), \
+                mock.patch("sys.stdout", io.StringIO()), \
+                mock.patch.object(glaux.ui, "confirm",
+                                  side_effect=lambda q, default: asked.append(q)
+                                  or answer):
+            glaux.prepare_hdf5(self.m, self.args)
+        return asked
+
+    def test_mode_comes_from_the_cluster_file_or_user_file(self):
+        self.assertEqual(glaux.hdf5_mode(self.m.cluster), "ask")
+        with open(self.cluster_file) as f:
+            text = f.read()
+        with open(self.cluster_file, "w") as f:
+            f.write(text.replace("[slurm]\n", "[slurm]\nbuild_hdf5 = yes\n"))
+        self.assertEqual(
+            glaux.hdf5_mode(glaux.Machine("c_cpun_GCC-OMPI").cluster), "yes")
+        self.set_mode("no")
+        self.assertEqual(glaux.hdf5_mode(self.m.cluster), "no")
+        self.set_mode("maybe")
+        with self.assertRaises(SystemExit):
+            glaux.hdf5_mode(self.m.cluster)
+
+    def test_local_hdf5_goes_in_the_setup_script(self):
+        before = self.m.setup_script("cpu")
+        self.assertNotIn("LD_LIBRARY_PATH", before)
+        self.assertNotIn("ATHENA_HDF5_FLAGS", before)
+        self.m.use_local_hdf5()
+        script = self.m.setup_script("cpu")
+        self.assertIn("export LD_LIBRARY_PATH=$HDF5DIR/lib64", script)
+        self.assertIn('export ATHENA_HDF5_FLAGS="%s"' % glaux.LOCAL_HDF5_FLAGS,
+                      script)
+        self.assertNotIn("LD_LIBRARY_PATH", self.m.setup_script("gpu"))
+        self.assertTrue(self.m.can_build("athena", "linwave-hdf5"))
+
+    def test_nothing_found_asks_in_a_terminal(self):
+        asked = self.prepare(tty=True)
+        self.assertEqual(len(asked), 1)
+        self.assertIn(self.m.hdf5_dir(), asked[0])
+        self.assertTrue(self.m.local_hdf5)
+
+    def test_declining_leaves_the_hdf5_benchmark_out(self):
+        self.prepare(tty=True, answer=False)
+        self.assertFalse(self.m.local_hdf5)
+        self.assertFalse(self.m.can_build("athena", "linwave-hdf5"))
+
+    def test_no_terminal_or_dry_run_never_asks(self):
+        self.assertEqual(self.prepare(tty=False), [])
+        self.assertFalse(self.m.local_hdf5)
+        self.args.dry_run = True
+        self.assertEqual(self.prepare(tty=True), [])
+        self.assertFalse(self.m.local_hdf5)
+
+    def test_yes_builds_without_asking_and_no_never_does(self):
+        self.set_mode("yes")
+        self.assertEqual(self.prepare(tty=True), [])
+        self.assertTrue(self.m.local_hdf5)
+        self.set_mode("no")
+        self.assertEqual(self.prepare(tty=True), [])
+        self.assertFalse(self.m.local_hdf5)
+
+    def test_an_hdf5_that_is_found_is_used(self):
+        self.assertEqual(self.prepare(("module hdf5/1.14", ""), tty=True), [])
+        self.assertEqual(self.prepare(("HDF5_ROOT=/x", ""), tty=True), [])
+        self.assertFalse(self.m.local_hdf5)
+
+    def test_hdf5dir_set_to_our_directory_means_build_it(self):
+        self.assertEqual(
+            self.prepare((self.m.hdf5_dir(), self.m.hdf5_dir()), tty=True), [])
+        self.assertTrue(self.m.local_hdf5)
+
+    def test_a_finished_build_is_used_without_asking(self):
+        os.makedirs(self.m.hdf5_dir())
+        open(os.path.join(self.m.hdf5_dir(), "BUILD_OK"), "w").close()
+        self.assertEqual(self.prepare(tty=True), [])
+        self.assertTrue(self.m.local_hdf5)
+
+    def test_unrelated_selections_do_not_ask(self):
+        self.args.bench = ["blast"]
+        self.assertEqual(self.prepare(tty=True), [])
+        self.assertFalse(self.m.local_hdf5)
+
+    def test_flags_that_name_their_own_hdf5_are_left_alone(self):
+        self.m.vars["ATHENA_HDF5_FLAGS"] = "-hdf5 --hdf5_path=/opt/hdf5"
+        self.assertEqual(self.prepare(tty=True), [])
+        self.assertFalse(self.m.local_hdf5)
+
+    def test_detect_reads_this_shells_variables(self):
+        clean = {k: v for k, v in os.environ.items()
+                 if k not in glaux.HDF5_VARS + ("LOADEDMODULES",)}
+        m = glaux.Machine("c_gpun_CUDA")      # its env does not set HDF5DIR
+        with mock.patch.dict(os.environ, clean, clear=True):
+            self.assertIsNone(m.detect_hdf5())
+            os.environ["HDF5_ROOT"] = "/x"
+            self.assertEqual(m.detect_hdf5(), ("HDF5_ROOT=/x", ""))
+
+    def test_hdf5_is_built_before_the_athena_build_that_needs_it(self):
+        self.m.use_local_hdf5()
+        self.args.dry_run = True
+        calls = []
+        with mock.patch.object(
+                glaux, "build_here",
+                side_effect=lambda label, *a: calls.append(label)), \
+                mock.patch("sys.stdout", io.StringIO()):
+            submitted = {}
+            glaux.ensure_build(self.m, "athena", "linwave-hdf5", self.args,
+                               submitted)
+            glaux.ensure_build(self.m, "athena", "linwave-hdf5", self.args,
+                               submitted)
+            glaux.ensure_build(self.m, "athena", "blast", self.args, submitted)
+        self.assertEqual(calls, ["hdf5", "athena-linwave-hdf5",
+                                 "athena-blast"])
+
+    def test_a_failed_hdf5_build_skips_the_athena_build(self):
+        self.m.use_local_hdf5()
+        self.args.keep_going = True
+        calls = []
+        with mock.patch.object(
+                glaux, "build_here",
+                side_effect=lambda label, *a: calls.append(label)
+                or glaux.BUILD_FAILED), \
+                mock.patch("sys.stdout", io.StringIO()):
+            got = glaux.ensure_build(self.m, "athena", "linwave-hdf5",
+                                     self.args, {})
+        self.assertEqual(got, glaux.BUILD_FAILED)
+        self.assertEqual(calls, ["hdf5"])
+
+    def test_job_builds_wait_for_the_hdf5_job(self):
+        self.m.use_local_hdf5()
+        self.args.build_mode = "job"
+        sent = []
+        with mock.patch.object(
+                glaux, "sbatch",
+                side_effect=lambda script, dependency=None, dry_run=False:
+                sent.append((os.path.basename(os.path.dirname(script)),
+                             dependency)) or "J%d" % len(sent)), \
+                mock.patch("sys.stdout", io.StringIO()):
+            glaux.ensure_build(self.m, "athena", "linwave-hdf5", self.args, {})
+        self.assertEqual(sent, [("hdf5", None),
+                                ("athena-linwave-hdf5", ["J1"])])
+
     def test_user_file_overrides_node_sections(self):
         with open(self.user, "w") as f:
             f.write("[c slurm]\ncpu_partition = mine\n")

@@ -221,7 +221,7 @@ the same cubic cells.
 | `athenak-blast` | AthenaK, CPU | The same blast wave on a uniform 512³ mesh only (about 70–100 GB). AthenaK can only refine on density, which is uniform in this problem (`drat = 1`). Both codes use the same setup: unit cube, radius 0.1, sharp edge, B along x. |
 | `*-ot2d` | both, CPU | 2D Orszag-Tang vortex, 4096² in 64² MeshBlocks, strong scaling on 1, 2, 4 full nodes (up to `max_nodes`). |
 | `*-ot2d-mb32` | both, CPU | 2D Orszag-Tang sized to the node, in 32² MeshBlocks with square cells on the unit square. On the largest node count each rank gets the fewest blocks *k* that make the block grid square; on 4 nodes that is 512² with *k* = 1 for 64 cores/node, 1024² with *k* = 2 for 128, 1536² with *k* = 6 for 96. Strong scaling on 1, 2, 4 nodes (up to `max_nodes`); small and communication-heavy. |
-| `athena-io-hdf5` | Athena++ | Same run with and without an HDF5 dump every 2 cycles. The wall-time difference is the I/O cost. Only runs if the toolchain sets `ATHENA_HDF5_FLAGS`. |
+| `athena-io-hdf5` | Athena++ | Same run with and without an HDF5 dump every 2 cycles. The wall-time difference is the I/O cost. Needs HDF5: the toolchain's, or one glaux builds (see HDF5 below). |
 | `athenak-gpu-size` | AthenaK, GPU | One GPU, 32³ to 256³ cells. Shows where the GPU saturates. |
 | `athenak-gpu-node` | AthenaK, GPU | Weak scaling 1 to all GPUs on a node, 256³/GPU. |
 | `athenak-gpu-multinode` | AthenaK, GPU | Weak scaling over full GPU nodes. |
@@ -272,6 +272,28 @@ where CPU and GPU builds need different places, e.g. CPU on the login node and
 GPU as jobs on a GPU node. On Stellar every build is `login`, and the GPU build
 has to happen on the login node `stellar-vis1`, so run `build` and `submit`
 from there.
+
+**HDF5.** The `athena-io-hdf5` benchmark needs a parallel HDF5 built with the
+toolchain's compiler and MPI. If the toolchain has one (an `hdf5` module is
+loaded, or `HDF5_DIR`, `HDF5_ROOT` or `HDF5DIR` is set), `glaux.py` uses it.
+If not, `build_hdf5` decides, in the `[slurm]` section of the `.cluster` file
+or of `user.ini` (or `[<cluster> slurm]`; `user.ini` wins):
+
+- `ask` (default): in a terminal, `build` and `submit` ask whether to build
+  HDF5 from the `codes/hdf5` submodule into `<build_root>/<machine>/hdf5`.
+  Without a terminal, or with `--dry-run`, the HDF5 benchmarks are skipped
+  with a note. Declining skips them for that run only.
+- `yes`: build it without asking.
+- `no`: never; only the toolchain's `athena_hdf5` flags count, and the
+  benchmark is skipped if they are empty.
+
+The build uses the same `build_mode` as the other builds, once per machine
+(`--rebuild` leaves it alone; `clean` removes it with the rest), and the
+Athena++ HDF5 build waits for it. A toolchain with no `athena_hdf5` gets
+`-hdf5 --hdf5_path=$HDF5DIR --lib_path=$HDF5DIR/lib64`, and the job scripts
+set `HDF5DIR` and `LD_LIBRARY_PATH` to the install. A toolchain that already
+sets `HDF5DIR={build_dir}/hdf5` in `env` builds it the same way, without a
+prompt. `scripts/build_hdf5.sh` still works on its own.
 
 With `login`, `-xHost` and `Kokkos_ARCH_NATIVE` target the login node's CPU.
 If the compute nodes differ, name their arch in the toolchain, e.g.
@@ -419,7 +441,7 @@ the build flags:
 | Key | Used for |
 |---|---|
 | `athena` | Appended to `configure.py`, e.g. `--cxx=icpx --mpiccmd=mpiicpx`. Leave it empty to skip Athena++. |
-| `athena_hdf5` | e.g. `-hdf5 --hdf5_path=$HDF5DIR`. Enables the I/O benchmark. |
+| `athena_hdf5` | e.g. `-hdf5 --hdf5_path=$HDF5DIR`. Enables the I/O benchmark. Leave it empty to use the HDF5 that `build_hdf5` builds. |
 | `athenak_cpu` | Compiler, MPI, CPU arch. Leave it out to skip AthenaK on CPU. |
 | `athenak_gpu` | e.g. `nvcc_wrapper` + `-DKokkos_ENABLE_CUDA=ON -DKokkos_ARCH_HOPPER90=ON`. Leave it out to skip GPU runs. `@ATHENAK@` expands to the AthenaK source dir. |
 | `athenak_cpu_cxx`, `athenak_gpu_cxx` | Optional extra compiler flags, passed whole as `-DCMAKE_CXX_FLAGS` so they may contain spaces, e.g. `-Xcudafe --diag_suppress=20012` to silence an nvcc warning. |

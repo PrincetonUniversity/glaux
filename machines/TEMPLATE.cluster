@@ -36,6 +36,15 @@ build_mode    = login
 # while CPU builds stay on the login node.  --build-mode overrides both.
 # build_mode_cpu = login
 # build_mode_gpu = job
+# HDF5 for the Athena++ I/O benchmark.  When a toolchain has none (no hdf5
+# module loaded, and HDF5_DIR, HDF5_ROOT and HDF5DIR unset), glaux can build
+# parallel HDF5 from codes/hdf5 into <build_root>/<machine>/hdf5 and use it:
+#   ask -- ask before the first build, in a terminal (default); without
+#          one the HDF5 benchmarks are skipped
+#   yes -- build it without asking
+#   no  -- never; use only the toolchain's athena_hdf5 flags (empty: skip)
+# user.ini can set it too, for every cluster or one ("[<cluster> slurm]").
+# build_hdf5 = ask
 build_cpus    = 8          # parallel make jobs (keep modest on login nodes)
 build_time    = 00:45:00   # time limit for build jobs (build_mode = job)
 # Verification jobs (submit --verify): time limit and extra #SBATCH lines,
@@ -76,7 +85,8 @@ cpu_node       = cpu
 #            is this machine's build directory.
 # athena, athena_hdf5   configure.py flags (Athena++, without / with HDF5),
 #            added to the per-benchmark flags.  Leave athena empty to skip
-#            Athena++, athena_hdf5 empty to skip the HDF5 benchmark:
+#            Athena++.  With athena_hdf5 empty the HDF5 benchmark needs the
+#            HDF5 that build_hdf5 (above) builds, else it is skipped:
 #              --cxx=g++|icpx|clang++|aocc|nvc++|cray|...
 #              --mpiccmd=mpiicpx                  (Intel MPI + icpx)
 #              --cflag=-march=znver4              (extra compiler flags)
