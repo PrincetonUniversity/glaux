@@ -235,6 +235,9 @@ class Machine:
 
     def __init__(self, name):
         self.debug = False
+        # Whether glaux builds (and the machine's builds use) its own HDF5,
+        # decided by prepare_hdf5.
+        self.local_hdf5 = False
         if name.count("_") != 2 or name.split("_")[0] not in known_clusters():
             sys.exit("No such machine: %s\nAvailable machines: %s\n"
                      "(to add one, run `%s setup` or see "
@@ -265,11 +268,15 @@ class Machine:
                   "CPU, not the compute nodes' (build_mode = login)" % name,
                   file=sys.stderr)
 
-    def setup_script(self, device):
+    def setup_script(self, device, local_hdf5=None):
         """Shell lines that set up the environment to build or run `device`
         code: the toolchain's modules and exports.  Always sets
-        GLAUX_GPU_ENABLED, never inherited from the caller's shell."""
+        GLAUX_GPU_ENABLED, never inherited from the caller's shell.  With
+        glaux's own HDF5 (`local_hdf5`, default: self.local_hdf5) it also
+        points HDF5DIR and the library path at it."""
         tc, dev = self.toolchain, device
+        if local_hdf5 is None:
+            local_hdf5 = self.local_hdf5
 
         def get(key):
             """The shared `key` followed by the device's `key_<device>`."""
@@ -283,14 +290,21 @@ class Machine:
         lines += ["module load %s" % m for m in get("modules").split()]
         lines += ["export " + line.strip()
                   for line in get("env").splitlines() if line.strip()]
+        if local_hdf5 and dev == "cpu":
+            lines.append("export HDF5DIR=%s" % self.hdf5_dir())
+            lines.append("export LD_LIBRARY_PATH=$HDF5DIR/lib64"
+                         "${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}")
         flags = [("ATHENA_CONFIGURE_FLAGS", "athena"),
                  ("ATHENA_HDF5_FLAGS", "athena_hdf5")] if dev == "cpu" else []
         flags += [("ATHENAK_%s_CMAKE_FLAGS" % dev.upper(), "athenak_" + dev),
                   ("ATHENAK_%s_CXX_FLAGS" % dev.upper(),
                    "athenak_%s_cxx" % dev)]
         for var, key in flags:
-            if tc.get(key):
-                lines.append('export %s="%s"' % (var, tc[key]))
+            value = tc.get(key)
+            if var == "ATHENA_HDF5_FLAGS" and local_hdf5:
+                value = value or LOCAL_HDF5_FLAGS
+            if value:
+                lines.append('export %s="%s"' % (var, value))
         return "\n".join(lines).replace("{build_dir}", build_dir)
 
     def setup_file(self, device):
@@ -315,6 +329,47 @@ class Machine:
                             "%s-%s%s" % (code, build,
                                          DEBUG_SUFFIX if self.debug else ""))
 
+    def hdf5_dir(self):
+        """Where glaux installs its own HDF5 (scripts/build_hdf5.sh's default
+        prefix, which is {build_dir}/hdf5 in a toolchain's env)."""
+        return os.path.join(self.cluster.build_root, self.name, "hdf5")
+
+    def hdf5_built(self):
+        return os.path.exists(os.path.join(self.hdf5_dir(), "BUILD_OK"))
+
+    def use_local_hdf5(self):
+        """Build and use glaux's own HDF5; a toolchain without athena_hdf5
+        gets LOCAL_HDF5_FLAGS."""
+        self.local_hdf5 = True
+        if not self.vars["ATHENA_HDF5_FLAGS"]:
+            self.vars["ATHENA_HDF5_FLAGS"] = LOCAL_HDF5_FLAGS
+
+    def detect_hdf5(self):
+        """What already provides HDF5 in this toolchain's environment (the
+        setup script's modules and exports, on top of this shell's): a loaded
+        hdf5 module or one of HDF5_DIR, HDF5_ROOT and HDF5DIR.  Returns
+        (description, value of HDF5DIR), or None when there is nothing."""
+        probe = self.setup_script("cpu", local_hdf5=False) + "\n" + "\n".join(
+            'printf "%%s=%%s\\n" %s "${%s:-}"' % (v, v)
+            for v in ("LOADEDMODULES",) + HDF5_VARS)
+        try:
+            out = subprocess.run(["bash", "-c", probe], timeout=120,
+                                 stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL,
+                                 universal_newlines=True).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        got = dict(line.split("=", 1) for line in out.splitlines()
+                   if "=" in line)
+        modules = [m for m in got.get("LOADEDMODULES", "").split(":")
+                   if "hdf5" in m.lower()]
+        if modules:
+            return "module " + modules[0], got.get("HDF5DIR", "")
+        for var in HDF5_VARS:
+            if got.get(var):
+                return "%s=%s" % (var, got[var]), got.get("HDF5DIR", "")
+        return None
+
     def can_build(self, code, build):
         """Whether this toolchain defines the flags `build` needs."""
         if code == "athena":
@@ -334,6 +389,15 @@ class Machine:
 
     def checks(self):
         return benchmarks.checks(self.cluster)
+
+
+# What a toolchain's HDF5 is told by default, for glaux's own build of it
+# (installed with libdir lib64, like the site modules the wizard writes
+# flags for).
+LOCAL_HDF5_FLAGS = ("-hdf5 --hdf5_path=${HDF5DIR:-} "
+                    "--lib_path=${HDF5DIR:-}/lib64")
+# Variables that say where an HDF5 is.
+HDF5_VARS = ("HDF5_DIR", "HDF5_ROOT", "HDF5DIR")
 
 
 def expand(path):
@@ -591,48 +655,80 @@ def ensure_build(machine, code, build, args, submitted):
     With build_mode "login" (the default) the build runs here, in the current
     shell; with "job" it is submitted as a Slurm job.  Returns a Slurm job id
     to depend on, None if the build is ready, or BUILD_FAILED.
-    `submitted` caches results for this invocation.
+    `submitted` caches results for this invocation.  An Athena++ build with
+    HDF5 waits for glaux's own HDF5 first when the machine uses it.
     """
-    dest = machine.build_dir(code, build)
-    key = (machine.name, code, build)
+    def hdf5_first():
+        if (code == "athena" and machine.local_hdf5
+                and "@HDF5@" in benchmarks.ATHENA_BUILDS[build]):
+            return ensure_hdf5(machine, args, submitted)
+        return None
+
+    return run_build(machine, (machine.name, code, build), "%s-%s" % (code, build),
+                     machine.build_dir(code, build),
+                     lambda: build_command(machine, code, build),
+                     build_device(code, build), args, submitted, hdf5_first,
+                     rebuild=args.rebuild)
+
+
+def ensure_hdf5(machine, args, submitted):
+    """ensure_build for glaux's own HDF5, installed in machine.hdf5_dir().
+    It is built once: --rebuild leaves it alone."""
+    script = os.path.join(REPO, "scripts", "build_hdf5.sh")
+    dest = machine.hdf5_dir()
+    return run_build(machine, (machine.name, "hdf5", ""), "hdf5", dest,
+                     lambda: [script, machine.setup_file("cpu"), dest], "cpu",
+                     args, submitted)
+
+
+def run_build(machine, key, label, dest, make_cmd, device, args, submitted,
+              first=None, rebuild=False):
+    """The common part of ensure_build and ensure_hdf5: build `label` into
+    `dest` with the command make_cmd() unless it is built (BUILD_OK) or its
+    job is active.  `first()` runs just before a build starts and gives a job
+    id the build waits for, None, or BUILD_FAILED."""
     if key in submitted:
         return submitted[key]
-    if os.path.exists(os.path.join(dest, "BUILD_OK")) and not args.rebuild:
+    if os.path.exists(os.path.join(dest, "BUILD_OK")) and not rebuild:
         return None
     jobid_file = os.path.join(dest, "build_jobid")
-    if os.path.exists(jobid_file) and not args.rebuild:
+    if os.path.exists(jobid_file) and not rebuild:
         with open(jobid_file) as f:
             jobid = f.read().strip()
         if job_active(jobid):
-            print("  build %s-%s: waiting on job %s" % (code, build, jobid))
+            print("  build %s: waiting on job %s" % (label, jobid))
             submitted[key] = jobid
             return jobid
 
-    cmd = build_command(machine, code, build)
+    wait = first() if first else None
+    if wait == BUILD_FAILED:
+        print("  build %s: skipped, its HDF5 build failed" % label)
+        submitted[key] = BUILD_FAILED
+        return BUILD_FAILED
+    cmd = make_cmd()
     os.makedirs(dest, exist_ok=True)
     cl = machine.cluster
     ncpu = int(cl.get("build_cpus", "8"))
-    device = build_device(code, build)
     if build_mode(machine, args, device) == "login":
-        submitted[key] = build_here(code, build, cmd, dest, ncpu, args.dry_run)
+        submitted[key] = build_here(label, cmd, dest, ncpu, args.dry_run)
         if (submitted[key] == BUILD_FAILED
                 and not getattr(args, "keep_going", False)):
-            sys.exit("Build %s-%s failed on %s; stopping.  Use --keep-going "
-                     "to carry on past failed builds." % (code, build,
-                                                          machine.name))
+            sys.exit("Build %s failed on %s; stopping.  Use --keep-going "
+                     "to carry on past failed builds." % (label, machine.name))
         return submitted[key]
 
     script = os.path.join(dest, "build.sh")
     with open(script, "w") as f:
-        f.write(sbatch_header(cl, "build-%s-%s" % (code, build), 1, 1, ncpu,
+        f.write(sbatch_header(cl, "build-%s" % label, 1, 1, ncpu,
                               cl.get("build_time", "00:45:00"), device,
                               os.path.join(dest, "build-%j.out"),
                               gpus_per_node=1 if device == "gpu" else 0,
                               exclusive=False))
         f.write("\nset -eo pipefail\nexport BUILD_JOBS=%d\n" % ncpu)
         f.write(" ".join(shlex.quote(c) for c in cmd) + "\n")
-    jobid = sbatch(script, dry_run=args.dry_run)
-    print("  build %s-%s: submitted job %s" % (code, build, jobid))
+    jobid = sbatch(script, dependency=[wait] if wait else None,
+                   dry_run=args.dry_run)
+    print("  build %s: submitted job %s" % (label, jobid))
     if not args.dry_run:
         with open(jobid_file, "w") as f:
             f.write(jobid + "\n")
@@ -667,10 +763,10 @@ def failure_excerpt(lines, max_errors=10, tail=5):
     return "\n".join(shown)
 
 
-def build_here(code, build, cmd, dest, ncpu, dry_run):
+def build_here(label, cmd, dest, ncpu, dry_run):
     """Build in the current shell (login node), logging to <dest>/build.log."""
     log = os.path.join(dest, "build.log")
-    print("  build %s-%s here (make -j%d), log: %s" % (code, build, ncpu, log))
+    print("  build %s here (make -j%d), log: %s" % (label, ncpu, log))
     if dry_run:
         print("    [dry-run] " + " ".join(shlex.quote(c) for c in cmd))
         return None
@@ -691,9 +787,9 @@ def build_here(code, build, cmd, dest, ncpu, dry_run):
 # --------------------------------------------------------------------------
 # Run jobs
 # --------------------------------------------------------------------------
-def select(machine, args):
+def candidates(machine, args):
     """Benchmarks (verification checks with --verify) matching the
-    command-line filters that this machine can run."""
+    command-line filters, whether or not this machine can build them."""
     chosen = []
     verify = getattr(args, "verify", False)
     for b in machine.checks() if verify else machine.benchmarks():
@@ -702,10 +798,74 @@ def select(machine, args):
             continue
         if args.device and b["device"] != args.device:
             continue
-        if not machine.can_build(b["code"], b["build"]):
-            continue
         chosen.append(b)
     return chosen
+
+
+def select(machine, args):
+    """The candidates that this machine can run."""
+    return [b for b in candidates(machine, args)
+            if machine.can_build(b["code"], b["build"])]
+
+
+# --------------------------------------------------------------------------
+# HDF5 for the Athena++ I/O benchmark
+# --------------------------------------------------------------------------
+def hdf5_mode(cluster):
+    """The build_hdf5 setting: "yes", "no" or "ask" (the default)."""
+    value = cluster.get("build_hdf5", "ask").strip().lower()
+    if value in ("yes", "true", "1", "on"):
+        return "yes"
+    if value in ("no", "false", "0", "off"):
+        return "no"
+    if value == "ask":
+        return "ask"
+    sys.exit("build_hdf5 must be yes, no or ask, not %r" % value)
+
+
+def prepare_hdf5(machine, args):
+    """Decide, before the builds are chosen, whether this machine builds its
+    own HDF5 for the Athena++ benchmarks that need it (build_hdf5 in the
+    cluster file or user.ini).  It does when the toolchain has none (no
+    hdf5 module loaded, HDF5_DIR, HDF5_ROOT and HDF5DIR unset) and
+    build_hdf5 is yes, or is ask and the user agrees at the prompt;
+    "no" keeps the toolchain's athena_hdf5 flags as they are."""
+    mode = hdf5_mode(machine.cluster)
+    if mode == "no" or machine.local_hdf5:
+        return
+    flags = machine.vars["ATHENA_HDF5_FLAGS"]
+    if flags and not any(v in flags for v in HDF5_VARS):
+        return                          # names its own HDF5
+    if not any(b["code"] == "athena" and "@HDF5@" in
+               benchmarks.ATHENA_BUILDS[b["build"]]
+               and machine.vars["ATHENA_CONFIGURE_FLAGS"]
+               for b in candidates(machine, args)):
+        return
+    found = machine.detect_hdf5()
+    if found:
+        # HDF5DIR pointing where we install: the toolchain wants our own.
+        ours = (found[1] and os.path.realpath(found[1])
+                == os.path.realpath(machine.hdf5_dir()))
+        if ours:
+            machine.use_local_hdf5()
+        return
+    if not machine.hdf5_built() and mode == "ask":
+        where = machine.hdf5_dir()
+        none = ("%s has no HDF5: no hdf5 module is loaded and HDF5_DIR, "
+                "HDF5_ROOT and HDF5DIR are unset" % machine.name)
+        hint = ("set build_hdf5 = yes (build it) or no (never ask) in "
+                "user.ini or the .cluster file")
+        outcome = ("the HDF5 benchmarks are skipped" if not flags else
+                   "its athena_hdf5 flags may not find one")
+        if getattr(args, "dry_run", False) or not sys.stdin.isatty():
+            print("  %s; %s (%s)" % (none, outcome, hint))
+            return
+        print("  " + none + ".")
+        if not ui.confirm("  Build parallel HDF5 from codes/hdf5 into %s?"
+                          % where, default=True):
+            print("  %s (%s)" % (outcome, hint))
+            return
+    machine.use_local_hdf5()
 
 
 def step_command(machine, b, s, profiler, out_prefix, nlim=None,
@@ -1189,6 +1349,8 @@ def cmd_list(args):
             m.name, cl.name, cl.cores_per_node, cl.gpus_per_node))
         for key in ("account", "mail_user"):
             print("  %-10s %s" % (key, cl.describe(key, cl.get(key))))
+        print("  %-10s %s" % ("build_hdf5", cl.describe(
+            "build_hdf5", hdf5_mode(cl) if cl.get("build_hdf5") else "ask")))
         for key in ("build_root", "run_root"):
             print("  %-10s %s" % (key, cl.describe(key, getattr(cl, key))))
         for b in m.benchmarks():
@@ -1283,6 +1445,7 @@ def cmd_build(args):
     failed = False
     for m in selected_machines(args):
         print(m.name)
+        prepare_hdf5(m, args)
         needed = []
         for b in select(m, args):
             if (b["code"], b["build"]) not in needed:
@@ -1423,6 +1586,7 @@ def cmd_submit(args):
     failed = False
     for m in selected_machines(args):
         print(m.name)
+        prepare_hdf5(m, args)
         submitted = {}
         ready = []                      # (benchmark, build job id or None)
         for b in select(m, args):

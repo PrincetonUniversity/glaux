@@ -12,6 +12,11 @@
 [slurm]
 mail_user = you@example.edu
 
+# Build parallel HDF5 for the Athena++ I/O benchmark when a toolchain has none
+# (no hdf5 module loaded, HDF5_DIR, HDF5_ROOT and HDF5DIR unset): ask (default),
+# yes or no.  Overrides build_hdf5 in the .cluster file.
+# build_hdf5 = yes
+
 [paths]
 # run_root   = /scratch/gpfs/$USER/glaux/runs
 # build_root = /scratch/gpfs/$USER/glaux/builds
