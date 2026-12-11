@@ -353,10 +353,14 @@ class Machine:
             'printf "%%s=%%s\\n" %s "${%s:-}"' % (v, v)
             for v in ("LOADEDMODULES",) + HDF5_VARS)
         try:
-            out = subprocess.run(["bash", "-c", probe], timeout=120,
+            # universal_newlines, not text=: text= needs Python 3.7 and
+            # glaux.py runs on 3.6.  A failing probe is not an error here;
+            # whatever it printed is parsed below.
+            out = subprocess.run(["bash", "-c", probe], timeout=120, check=False,
                                  stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL,
-                                 universal_newlines=True).stdout
+                                 universal_newlines=True  # noqa: UP021
+                                 ).stdout
         except (OSError, subprocess.SubprocessError):
             return None
         got = dict(line.split("=", 1) for line in out.splitlines()
