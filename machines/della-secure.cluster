@@ -106,6 +106,7 @@ athenak_cpu = -DCMAKE_CXX_COMPILER=mpiicpx -DAthena_ENABLE_MPI=ON -DKokkos_ARCH_
 # CPU runs use the Genoa nodes (the cpu_node of a100); Zen2 code runs there.
 [toolchain:NVHPC-CUDA-OpenMPI-4.1.8]
 nodes           = a100
+build_hdf5      = yes
 modules         = nvhpc/25.5
 env             = OMP_PROC_BIND=close
                   OMP_PLACES=cores
