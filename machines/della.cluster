@@ -106,6 +106,7 @@ modules         = nvhpc/25.5
 env             = OMP_PROC_BIND=close
                   OMP_PLACES=cores
 modules_cpu     = openmpi/nvhpc-25.5/4.1.8
+build_hdf5      = yes
 env_cpu         = HDF5DIR={build_dir}/hdf5
                   LD_LIBRARY_PATH=$HDF5DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 athena          = --cxx=nvc++
