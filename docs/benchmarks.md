@@ -17,7 +17,7 @@ the same cubic cells.
 | `*-ot2d` | both, CPU | 2D Orszag-Tang vortex, 4096² in 64² MeshBlocks, strong scaling on 1, 2, 4 full nodes (up to `max_nodes`). |
 | `*-ot2d-mb32` | both, CPU | 2D Orszag-Tang sized to the node, in 32² MeshBlocks with square cells on the unit square. On the largest node count each rank gets the fewest blocks *k* that make the block grid square; on 4 nodes that is 512² with *k* = 1 for 64 cores/node, 1024² with *k* = 2 for 128, 1536² with *k* = 6 for 96. Strong scaling on 1, 2, 4 nodes (up to `max_nodes`); small and communication-heavy. |
 | `athena-io-hdf5` | Athena++ | Same run with and without an HDF5 dump every 2 cycles. The wall-time difference is the I/O cost. Needs HDF5: the toolchain's, or one glaux builds (see HDF5 below). |
-| `athenak-gpu-size` | AthenaK, GPU | One GPU, 32³ to 256³ cells. Shows where the GPU saturates. |
+| `athenak-gpu-size` | AthenaK, GPU | One GPU, 32³ to 512³ cells. Shows where the GPU saturates. 512³ may not fit in 40 GB of GPU memory. |
 | `athenak-gpu-node` | AthenaK, GPU | Weak scaling 1 to all GPUs on a node, 256³/GPU. |
 | `athenak-gpu-multinode` | AthenaK, GPU | Weak scaling over full GPU nodes. |
 | `athenak-gpu-blast` | AthenaK, GPU | All GPUs of a node: the blast wave on a uniform 512³ mesh in 128³ MeshBlocks. |

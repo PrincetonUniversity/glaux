@@ -288,15 +288,17 @@ def define(cluster):
         inp = "inputs/athenak/linwave3d_mhd.athinput"
 
         # 7. Single-GPU problem-size sweep: where does the GPU saturate?
+        #    Ascending, so a step that runs out of GPU memory (512^3 is about
+        #    45 GB by estimate, more than a 40 GB A100) is the last one.
         steps = []
-        for n in (32, 64, 128, 256):
+        for n in (32, 64, 128, 256, 384, 512):
             blk = min(n, GPU_BLOCK)
             steps.append(step("%03d^3" % n, 1, 1, gpus_per_rank=1,
                               overrides=weak_mesh((n // blk)**3, blk),
                               cells_per_rank=n**3))
         out.append(bench(
             "athenak-gpu-size", "athenak", "gpu", "gpu", inp, steps, 200,
-            "01:01:00", "MHD linear wave on 1 GPU, 32^3..256^3 cells"))
+            "01:01:00", "MHD linear wave on 1 GPU, 32^3..512^3 cells"))
 
         # 8. Weak scaling across the GPUs of one node.
         nb = (GPU_CELLS_PER_GPU // GPU_BLOCK)**3
