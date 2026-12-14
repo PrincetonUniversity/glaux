@@ -19,7 +19,7 @@ import unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-import glaux  # noqa: E402
+import glaux
 
 PAGE = os.path.join(REPO, "site", "index.html")
 BUILD = os.path.join(REPO, "scripts", "build_site.sh")
@@ -29,7 +29,8 @@ CSVS = sorted(glob.glob(os.path.join(REPO, "results", "*.csv")))
 def page_columns():
     with open(PAGE, encoding="utf-8") as f:
         text = f.read()
-    m = re.search(r"// EXPECTED_COLUMNS begin\s*const EXPECTED_COLUMNS = (\[.*?\]);\s*// EXPECTED_COLUMNS end", text, re.S)
+    m = re.search(r"// EXPECTED_COLUMNS begin\s*const EXPECTED_COLUMNS = (\[.*?\]);\s*// EXPECTED_COLUMNS end",
+                  text, re.DOTALL)
     assert m, "EXPECTED_COLUMNS markers not found in site/index.html"
     return json.loads(m.group(1))
 
