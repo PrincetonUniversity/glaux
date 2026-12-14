@@ -112,9 +112,9 @@ env             = OMP_PROC_BIND=close
                   OMP_PLACES=cores
 modules_cpu     = openmpi/nvhpc-25.5/4.1.8
 env_cpu         = HDF5DIR={build_dir}/hdf5
-                  LD_LIBRARY_PATH=$HDF5DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+                  LD_LIBRARY_PATH=$HDF5DIR/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 athena          = --cxx=nvc++
-athena_hdf5     = -hdf5 --hdf5_path=$HDF5DIR
+athena_hdf5     = -hdf5 --hdf5_path=$HDF5DIR --lib_path=$HDF5DIR/lib64
 athenak_cpu     = -DCMAKE_CXX_COMPILER=mpicxx -DAthena_ENABLE_MPI=ON -DKokkos_ARCH_ZEN2=ON
 modules_gpu     = openmpi/cuda-12.9/nvhpc-25.5/4.1.8
 env_gpu         = NVCC_WRAPPER_DEFAULT_COMPILER=/opt/rh/gcc-toolset-14/root/usr/bin/g++
