@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>glaux results</title>
+<style>
+  :root { color-scheme: light dark; --muted: #6b7280; --line: #d1d5db; --bad: #b91c1c; }
+  @media (prefers-color-scheme: dark) { :root { --muted: #9ca3af; --line: #374151; --bad: #f87171; } }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; padding: 1rem 1.25rem 3rem; max-width: 1200px; }
+  h1 { font-size: 1.4rem; margin: 0 0 .1rem; }
+  h2 { font-size: 1.05rem; margin: 1.8rem 0 .4rem; }
+  .sub, .note { color: var(--muted); }
+  .sub { margin: 0 0 1rem; }
+  #controls { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; align-items: end; margin-bottom: .6rem; }
+  #controls label { display: flex; flex-direction: column; font-size: .8rem; color: var(--muted); gap: .15rem; }
+  #controls label.inline { flex-direction: row; align-items: center; gap: .35rem; }
+  select { font: inherit; padding: .2rem .3rem; max-width: 22rem; }
+  #machines { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin: .3rem 0 .8rem; font-size: .85rem; }
+  #machines label { display: inline-flex; gap: .3rem; align-items: center; cursor: pointer; }
+  .swatch { width: .7rem; height: .7rem; border-radius: 50%; display: inline-block; }
+  #banner { display: none; padding: .6rem .8rem; border: 1px solid var(--bad); color: var(--bad);
+            border-radius: 4px; margin: .6rem 0; white-space: pre-wrap; }
+  #chart svg { max-width: 100%; height: auto; }
+  /* Plot fills its hover tooltips with --plot-background (hardcoded white), while the
+     text uses currentColor, so in dark mode the tip was light-on-white. */
+  #chart svg[class^="plot-"], #chart svg[class*=" plot-"] { --plot-background: Canvas !important; }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; font-size: .82rem; width: 100%; }
+  th, td { padding: .25rem .55rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child, td.txt, th.txt { text-align: left; }
+  th { cursor: pointer; user-select: none; position: sticky; top: 0; background: Canvas; }
+  th.sorted::after { content: attr(data-dir); color: var(--muted); }
+  td.fail { color: var(--bad); }
+  code { font: .85em ui-monospace, monospace; background: color-mix(in srgb, var(--line) 40%, transparent);
+         padding: .05rem .3rem; border-radius: 3px; }
+  footer { margin-top: 2.5rem; font-size: .85rem; color: var(--muted); }
+  footer pre { margin: .3rem 0; overflow-x: auto; }
+</style>
+</head>
+<body>
+<h1>glaux results</h1>
+<p class="sub">Zone-cycles per second for Athena++ and AthenaK on Princeton clusters.
+  Pick a benchmark, then compare machines.
+  Source: <a href="https://github.com/PrincetonUniversity/glaux">PrincetonUniversity/glaux</a>.</p>
+
+<div id="banner" role="alert"></div>
+
+<div id="controls">
+  <label>Benchmark <select id="bench"></select></label>
+  <label>Metric <select id="metric"></select></label>
+  <label>x axis <select id="xaxis"></select></label>
+  <label class="inline"><input type="checkbox" id="logx"> log x</label>
+  <label class="inline"><input type="checkbox" id="logy"> log y</label>
+  <label class="inline"><input type="checkbox" id="latest" checked> latest run only</label>
+  <label class="inline"><input type="checkbox" id="failed"> show failed runs</label>
+</div>
+<div id="machines"></div>
+
+<div id="chart"></div>
+<p class="note" id="chartnote"></p>
+
+<h2>Rows</h2>
+<div class="tablewrap"><table id="data"></table></div>
+
+<div id="failwrap" hidden>
+  <h2>Failed runs (rc ≠ 0) <span class="note" id="failcount"></span></h2>
+  <p class="note">rc 127 means a command was not found, which usually points at a broken build or module setup.</p>
+  <div class="tablewrap"><table id="fails"></table></div>
+</div>
+
+<footer>
+  <p id="summary"></p>
+  <p>Raw CSVs (one per cluster): <span id="csvlinks"></span></p>
+  <p>The CSVs have stable URLs, so notebooks can read them directly:</p>
+  <pre id="pandas"></pre>
+  <p>Column definitions: <a href="https://github.com/PrincetonUniversity/glaux/blob/main/docs/results.md">docs/results.md</a>.</p>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@observablehq/plot@0.6.17/dist/plot.umd.min.js"></script>
+<script>
+"use strict";
+
+// Must equal glaux.FIELDS (tests/test_site.py checks this).
+// EXPECTED_COLUMNS begin
+const EXPECTED_COLUMNS = ["cluster", "machine", "bench", "code", "build", "device", "run", "jobid", "step", "nodes", "ranks", "threads", "gpus", "cells_per_rank", "cycles", "zcps", "zcps_per_rank", "efficiency", "solver_s", "s_per_cycle", "wall_s", "rss_gb", "node_rss_gb", "rc", "profiler", "commit"];
+// EXPECTED_COLUMNS end
+
+const NUMERIC = ["jobid", "nodes", "ranks", "threads", "gpus", "cells_per_rank", "cycles", "zcps",
+                 "zcps_per_rank", "efficiency", "solver_s", "s_per_cycle", "wall_s", "rss_gb", "node_rss_gb"];
+const METRICS = {
+  zcps_per_rank: "zone-cycles/s per rank (per GPU on GPUs)",
+  efficiency: "efficiency (relative to first step)",
+  zcps: "zone-cycles/s, total",
+  s_per_cycle: "solver seconds per cycle",
+  wall_s: "wall time of the srun (s)",
+  rss_gb: "peak RSS of largest rank (GB)",
+  node_rss_gb: "peak memory per node (GB)",
+};
+const XAXES = {
+  auto: "auto (ranks, else step)", ranks: "MPI ranks", nodes: "nodes", threads: "threads per rank",
+  cells_per_rank: "cells per rank (per GPU on GPUs)", step: "step name",
+};
+const TABLE_COLS = ["machine", "step", "nodes", "ranks", "threads", "gpus", "zcps", "zcps_per_rank",
+                    "efficiency", "s_per_cycle", "wall_s", "rss_gb", "node_rss_gb", "run", "commit", "rc"];
+const TEXT_COLS = new Set(["machine", "step", "run", "commit", "bench", "cluster"]);
+
+const $ = id => document.getElementById(id);
+const fmt = v => {
+  if (!Number.isFinite(v)) return "";
+  const a = Math.abs(v);
+  return a >= 1e5 ? d3.format(".4~s")(v) : a >= 1000 ? d3.format(",.0f")(v) : d3.format(".4~g")(v);
+};
+const show = msg => { const b = $("banner"); b.textContent = msg; b.style.display = "block"; };
+
+let ALL = [];          // every parsed row
+let FILES = [];
+const sortState = { data: { col: null, dir: 1 }, fails: { col: null, dir: 1 } };
+let machineOn = null;  // Set of enabled machines; null until first render of a benchmark
+
+async function load() {
+  let files;
+  try {
+    files = await (await fetch("results/index.json")).json();
+  } catch (e) {
+    show("Could not read results/index.json. Serve the page over HTTP (scripts/build_site.sh, then " +
+         "python3 -m http.server -d _site), not from file://.\n" + e);
+    return;
+  }
+  const problems = [];
+  for (const f of files) {
+    const text = await (await fetch("results/" + f)).text();
+    const header = text.split(/\r?\n/, 1)[0].split(",");
+    const missing = EXPECTED_COLUMNS.filter(c => !header.includes(c));
+    const extra = header.filter(c => !EXPECTED_COLUMNS.includes(c));
+    if (missing.length || extra.length) {
+      problems.push(`${f}: missing [${missing.join(", ")}], unexpected [${extra.join(", ")}]`);
+    }
+    for (const r of d3.csvParse(text)) {
+      for (const k of NUMERIC) r[k] = r[k] === "" || r[k] == null ? NaN : +r[k];
+      r.ok = r.rc === "0";
+      r.file = f;
+      ALL.push(r);
+    }
+  }
+  FILES = files;
+  if (problems.length) {
+    show("The CSV columns no longer match what this page expects (glaux.FIELDS changed?). " +
+         "Update EXPECTED_COLUMNS in site/index.html.\n" + problems.join("\n"));
+  }
+  init();
+}
+
+function init() {
+  const benches = [...new Set(ALL.map(r => r.bench))].sort();
+  d3.select($("bench")).selectAll("option").data(benches).join("option")
+    .attr("value", d => d).text(d => d);
+  d3.select($("metric")).selectAll("option").data(Object.entries(METRICS)).join("option")
+    .attr("value", d => d[0]).text(d => d[1]);
+  d3.select($("xaxis")).selectAll("option").data(Object.entries(XAXES)).join("option")
+    .attr("value", d => d[0]).text(d => d[1]);
+
+  // State lives in the URL hash so a view can be shared as a link.
+  const p = new URLSearchParams(location.hash.slice(1));
+  const pick = (id, key, fallback) => { const v = p.get(key); $(id).value = v !== null ? v : fallback; };
+  const defaultBench = benches.includes("athena-mhd-node") ? "athena-mhd-node" : benches[0];
+  pick("bench", "bench", defaultBench);
+  if (!$("bench").value) $("bench").value = defaultBench;
+  pick("metric", "metric", "zcps_per_rank");
+  pick("xaxis", "x", "auto");
+  $("logx").checked = p.get("logx") !== "0";
+  $("logy").checked = p.get("logy") === "1";
+  $("latest").checked = p.get("latest") !== "0";
+  $("failed").checked = p.get("failed") === "1";
+
+  for (const id of ["bench", "metric", "xaxis", "logx", "logy", "latest", "failed"]) {
+    $(id).addEventListener("change", () => { if (id === "bench") machineOn = null; render(); });
+  }
+
+  const n = ALL.length, bad = ALL.filter(r => !r.ok).length;
+  $("summary").textContent = `${n} rows from ${FILES.length} files; ${n - bad} succeeded, ${bad} failed (rc ≠ 0).`;
+  const dir = new URL("results/", location.href).href;
+  d3.select($("csvlinks")).selectAll("a").data(FILES).join("a")
+    .attr("href", f => "results/" + f).text(f => f).style("margin-right", ".8rem");
+  $("pandas").textContent = `import pandas as pd\ndf = pd.read_csv("${dir}${FILES[0] || "della.csv"}")`;
+  render();
+}
+
+function latestOnly(rows) {
+  const best = new Map();
+  for (const r of rows) {
+    const k = r.machine + "\u0000" + r.bench + "\u0000" + r.step;
+    const cur = best.get(k);
+    if (!cur || r.run > cur.run) best.set(k, r);
+  }
+  return rows.filter(r => best.get(r.machine + "\u0000" + r.bench + "\u0000" + r.step) === r);
+}
+
+function render() {
+  const bench = $("bench").value, metric = $("metric").value;
+  const logx = $("logx").checked, logy = $("logy").checked, showFailed = $("failed").checked;
+  const dedupe = $("latest").checked;
+
+  const p = new URLSearchParams({ bench, metric, x: $("xaxis").value, logx: +logx, logy: +logy,
+                                  latest: +dedupe, failed: +showFailed });
+  history.replaceState(null, "", "#" + p);
+
+  let rows = ALL.filter(r => r.bench === bench);
+  if (dedupe) rows = latestOnly(rows);
+  const machines = [...new Set(rows.map(r => r.machine))].sort();
+  if (machineOn === null) machineOn = new Set(machines);
+  const color = d3.scaleOrdinal(d3.schemeTableau10).domain(machines);
+
+  const box = d3.select($("machines"));
+  box.selectAll("label").data(machines, d => d).join(enter => {
+    const l = enter.append("label");
+    l.append("input").attr("type", "checkbox");
+    l.append("span").attr("class", "swatch");
+    l.append("span").attr("class", "name");
+    return l;
+  }).each(function (m) {
+    d3.select(this).select("input").property("checked", machineOn.has(m)).on("change", e => {
+      if (e.target.checked) machineOn.add(m); else machineOn.delete(m);
+      render();
+    });
+    d3.select(this).select(".swatch").style("background", color(m));
+    d3.select(this).select(".name").text(m);
+  });
+
+  rows = rows.filter(r => machineOn.has(r.machine));
+  const good = rows.filter(r => r.ok);
+  let plotted = good.filter(r => Number.isFinite(r[metric]));
+
+  // Resolve the x axis.
+  let xkey = $("xaxis").value;
+  if (xkey === "auto") {
+    xkey = new Set(plotted.map(r => r.ranks)).size > 1 ? "ranks" : "step";
+  }
+  // A numeric x needs a value on every point; cells_per_rank is blank where a benchmark doesn't set it.
+  const noX = xkey === "step" ? 0 : plotted.filter(r => !Number.isFinite(r[xkey])).length;
+  if (noX) plotted = plotted.filter(r => Number.isFinite(r[xkey]));
+  const categorical = xkey === "step" || new Set(plotted.map(r => r[xkey])).size < 2 && xkey !== "ranks";
+  const xk = categorical ? "step" : xkey;
+
+  drawChart(plotted, metric, xk, categorical, logx, logy, color);
+  const noMetric = good.filter(r => !Number.isFinite(r[metric])).length;
+  $("chartnote").textContent = [
+    noMetric ? `${noMetric} successful row(s) have no ${metric} value and are not plotted.` : "",
+    noX ? `${noX} row(s) have no ${xkey} value (the benchmark doesn't set it) and are not plotted; ` +
+          `choose another x axis.` : "",
+  ].filter(Boolean).join(" ");
+
+  drawTable($("data"), "data", good, TABLE_COLS);
+  const bad = rows.filter(r => !r.ok);
+  $("failwrap").hidden = !showFailed;
+  $("failcount").textContent = `(${bad.length} for this benchmark)`;
+  if (showFailed) drawTable($("fails"), "fails", bad, ["machine", "step", "nodes", "ranks", "rc", "run", "commit"]);
+}
+
+function drawChart(data, metric, xk, categorical, logx, logy, color) {
+  const host = $("chart");
+  host.replaceChildren();
+  if (!data.length) { host.textContent = "No successful rows to plot for this selection."; return; }
+
+  const tip = d => [`${d.machine}`, `${d.bench} / ${d.step}`, `ranks ${d.ranks}, nodes ${d.nodes}, threads ${d.threads}` +
+                      (Number.isFinite(d.cells_per_rank) ? `, cells/rank ${fmt(d.cells_per_rank)}` : ""),
+                    `${metric} = ${fmt(d[metric])}`, `run ${d.run}`].join("\n");
+  const sortKey = d => [d.ranks, d.nodes, d.step];
+  const stepOrder = categorical
+    ? [...new Map(data.slice().sort((a, b) => d3.ascending(sortKey(a)[0], sortKey(b)[0]) ||
+        d3.ascending(a.step, b.step)).map(d => [d.step, 1])).keys()]
+    : null;
+  const xScale = categorical ? { type: "point", domain: stepOrder, label: "step" }
+                             : { type: logx ? "log" : "linear", label: XAXES[xk], grid: true,
+                                 tickFormat: xk === "cells_per_rank" ? "~s" : undefined };
+  const m = Plot.plot({
+    width: Math.min(1150, host.clientWidth || 1150),
+    height: 460,
+    marginLeft: 70,
+    style: { background: "transparent", fontSize: "12px" },
+    x: xScale,
+    // Compact ticks (50M, not 50,000,000) so wide values can't overflow the left margin.
+    y: { type: logy ? "log" : "linear", label: METRICS[metric], grid: true, zero: !logy, nice: true,
+         tickFormat: v => Math.abs(v) >= 10000 ? d3.format("~s")(v) : d3.format("~g")(v) },
+    color: { domain: color.domain(), range: color.range() },
+    marks: [
+      Plot.line(data, { x: categorical ? "step" : xk, y: metric, stroke: "machine", z: "machine", sort: categorical ? null : xk,
+                        strokeOpacity: 0.7 }),
+      Plot.dot(data, { x: categorical ? "step" : xk, y: metric, stroke: "machine", fill: "machine", r: 4, title: tip,
+                       tip: true }),
+    ],
+  });
+  host.append(m);
+}
+
+function drawTable(el, key, rows, cols) {
+  const st = sortState[key];
+  const sorted = rows.slice();
+  if (st.col) {
+    const num = !TEXT_COLS.has(st.col);
+    sorted.sort((a, b) => {
+      const x = a[st.col], y = b[st.col];
+      if (num) { const xn = Number.isFinite(x), yn = Number.isFinite(y); if (!xn || !yn) return xn ? -1 : yn ? 1 : 0; }
+      return st.dir * d3.ascending(x, y);
+    });
+  } else {
+    sorted.sort((a, b) => d3.ascending(a.machine, b.machine) || d3.ascending(a.ranks, b.ranks) ||
+                          d3.ascending(a.step, b.step));
+  }
+  const t = d3.select(el);
+  t.selectAll("*").remove();
+  t.append("thead").append("tr").selectAll("th").data(cols).join("th")
+    .attr("class", c => (TEXT_COLS.has(c) ? "txt " : "") + (st.col === c ? "sorted" : ""))
+    .attr("data-dir", st.dir > 0 ? " ▲" : " ▼")
+    .text(c => c)
+    .on("click", (_, c) => {
+      st.dir = st.col === c ? -st.dir : 1; st.col = c; render();
+    });
+  t.append("tbody").selectAll("tr").data(sorted).join("tr").selectAll("td").data(r => cols.map(c => [c, r[c], r]))
+    .join("td")
+    .attr("class", ([c, , r]) => (TEXT_COLS.has(c) ? "txt" : "") + (c === "rc" && !r.ok ? " fail" : ""))
+    .text(([c, v]) => TEXT_COLS.has(c) || c === "rc" ? v : fmt(v));
+}
+
+load();
+</script>
+</body>
+</html>

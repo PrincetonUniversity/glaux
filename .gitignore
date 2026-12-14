@@ -1,6 +1,9 @@
 # Build trees and run directories (large, machine-specific)
 /builds/
 /runs/
+
+# Results viewer staging directory (scripts/build_site.sh)
+/_site/
 slurm-*.out
 __pycache__/
 *.pyc

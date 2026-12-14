@@ -32,3 +32,30 @@ The columns:
 - `node_rss_gb`: `rss_gb` × ranks per node, an upper bound on the memory a
   node needs for that step. Use it to size memory-bound runs.
 - `commit`: code commit, from the build's `build_info.txt`.
+
+## Viewing the results
+
+`site/index.html` is a small web page that plots and tabulates every
+`results/*.csv` in the browser: pick a benchmark and a metric, then compare
+machines (hover for details, click table headers to sort). Failed steps
+(`rc` not 0) are hidden unless you tick "show failed runs". The view is kept
+in the URL, so a link shares exactly what you are looking at.
+
+On GitHub it is published to Pages
+(<https://princetonuniversity.github.io/glaux/>) whenever `main` changes
+`results/` or `site/`. To preview locally, with no packages to install:
+
+```bash
+scripts/build_site.sh && python3 -m http.server -d _site 8000   # then open http://localhost:8000
+```
+
+The published CSVs keep stable URLs, so a notebook can read them directly:
+
+```python
+import pandas as pd
+df = pd.read_csv("https://princetonuniversity.github.io/glaux/results/della.csv")
+```
+
+If you add or rename a CSV column, update `EXPECTED_COLUMNS` in
+`site/index.html`; `tests/test_site.py` fails until it matches
+`glaux.FIELDS`.

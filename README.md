@@ -207,7 +207,7 @@ three can contain `_`.
 | [docs/verification.md](docs/verification.md) | `submit --verify`: the quick check that everything builds and runs |
 | [docs/machine-files.md](docs/machine-files.md) | `.cluster` files (node types, toolchains), `user.ini`, `#SBATCH` directives |
 | [docs/profiling.md](docs/profiling.md) | `--profiler` and the tools it supports |
-| [docs/results.md](docs/results.md) | `collect` and the columns of the results CSV |
+| [docs/results.md](docs/results.md) | `collect`, the columns of the results CSV, and the web viewer |
 | [docs/python.md](docs/python.md) | Optional packages (rich, questionary) and plain vs. pretty output |
 
 ## Updating the codes

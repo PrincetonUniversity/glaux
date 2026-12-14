@@ -1,0 +1,44 @@
+name: pages
+
+# Publishes the results viewer (site/index.html + results/*.csv) to GitHub
+# Pages.  One-time setup: repo Settings -> Pages -> Source: GitHub Actions.
+# Kept apart from tests.yml, which only needs read access.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "results/**"
+      - "site/**"
+      - "scripts/build_site.sh"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build site
+        run: scripts/build_site.sh
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
